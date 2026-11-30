@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Routinee</string>
+    <string name="app_version_footer">Routinee · v2.0.1</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_budget">Budget</string>
+    <string name="nav_history">History</string>
+    <string name="nav_tasks">Tasks</string>
+    <string name="nav_income">Income</string>
+    <string name="nav_savings">My Savings</string>
+    <string name="nav_lent_borrowed">Lent &amp; Borrowed</string>
+    <string name="nav_analytics">Analytics</string>
+    <string name="nav_settings">Settings</string>
+    <string name="cd_open_menu">Open navigation menu</string>
+    <string name="cd_close_menu">Close navigation menu</string>
+    <string name="cd_add_expense">Add expense</string>
+    <string name="cd_refresh">Refresh data</string>
+    <string name="cd_quick_currency">Quick expense entry</string>
+    <string name="cd_back">Navigate back</string>
+</resources>
