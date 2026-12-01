@@ -25,12 +25,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -83,11 +85,13 @@ fun HistoryScreen(
     onAddExpense: () -> Unit,
     onEditExpense: (ExpenseEntity) -> Unit,
     onDeleteExpense: (Long) -> Unit,
+    onDeleteTransfer: (Long) -> Unit = {},
     onGenerateCsv: (List<ExpenseEntity>) -> String,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
+    var entryScope by remember { mutableStateOf("EXPENSES") } // EXPENSES | TRANSFERS
     var selectedCategory by remember { mutableStateOf("All") }
     var selectedPaymentFilter by remember { mutableStateOf("All") }
     var showAllMonths by remember { mutableStateOf(true) }
@@ -138,7 +142,19 @@ fun HistoryScreen(
     val grouped = remember(filtered) {
         filtered.groupBy { it.dateEpochDay }.toList().sortedByDescending { it.first }
     }
+    val filteredTransfers = remember(state.accountTransfers, searchQuery, showAllMonths, filterYM) {
+        state.accountTransfers.filter { t ->
+            val matchMonth = showAllMonths || DateUtil.yearMonthOf(t.dateEpochDay) == filterYM
+            val q = searchQuery.trim().lowercase()
+            val matchQuery = q.isEmpty() ||
+                t.fromAccountName.lowercase().contains(q) ||
+                t.toAccountName.lowercase().contains(q) ||
+                t.note.lowercase().contains(q)
+            matchMonth && matchQuery
+        }
+    }
     val filteredTotal = filtered.sumOf { it.amount }
+    val transfersTotal = filteredTransfers.sumOf { it.amount }
 
     LazyColumn(
         modifier = Modifier
@@ -189,7 +205,10 @@ fun HistoryScreen(
                     }
                     Surface(shape = RoundedCornerShape(14.dp), color = RoutineeTealSoft) {
                         Text(
-                            text = CurrencyFormatter.format(filteredTotal, state.currency),
+                            text = CurrencyFormatter.format(
+                                if (entryScope == "TRANSFERS") transfersTotal else filteredTotal,
+                                state.currency
+                            ),
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = RoutineeTeal,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
@@ -282,8 +301,37 @@ fun HistoryScreen(
             )
         }
 
+        // Expenses | Card Bills & Transfers Toggle
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    "EXPENSES" to "Expenses (${filtered.size})",
+                    "TRANSFERS" to "Card Bills & Transfers (${filteredTransfers.size})"
+                ).forEach { (key, lbl) ->
+                    val active = entryScope == key
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { entryScope = key },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (active) RoutineeInkPrimary else RoutineeCardWhite,
+                        border = if (active) null else BorderStroke(1.dp, RoutineeCardBorder)
+                    ) {
+                        Text(
+                            text = lbl,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (active) Color.White else RoutineeInkPrimary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+
         // Category filter chips
-        if (availableCategories.size > 1) {
+        if (entryScope == "EXPENSES" && availableCategories.size > 1) {
             item {
                 Row(
                     modifier = Modifier
@@ -314,7 +362,7 @@ fun HistoryScreen(
         }
 
         // Payment Method Filter Chips
-        if (availableMethods.size > 1) {
+        if (entryScope == "EXPENSES" && availableMethods.size > 1) {
             item {
                 Row(
                     modifier = Modifier
@@ -344,7 +392,83 @@ fun HistoryScreen(
             }
         }
 
-        if (grouped.isEmpty()) {
+        if (entryScope == "TRANSFERS") {
+            if (filteredTransfers.isEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        color = RoutineeCardWhite,
+                        border = BorderStroke(1.dp, RoutineeCardBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 36.dp, horizontal = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(Icons.Outlined.SwapHoriz, contentDescription = null, tint = Color(0xFFD0D4D0), modifier = Modifier.size(40.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text("No card bills or transfers yet", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = RoutineeInkPrimary)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                "Card bill payments and bank transfers appear here without inflating monthly spending.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RoutineeInkMuted
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(filteredTransfers.size, key = { "hist_tr_${filteredTransfers[it].id}" }) { idx ->
+                    val tr = filteredTransfers[idx]
+                    val isBill = tr.type == "CARD_BILL"
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = RoutineeCardWhite,
+                        border = BorderStroke(1.dp, RoutineeCardBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (isBill) IncomeIndigoSoft else RoutineeTealSoft),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isBill) Icons.Outlined.CreditCard else Icons.Outlined.SwapHoriz,
+                                    contentDescription = null,
+                                    tint = if (isBill) IncomeIndigoPrimary else RoutineeTeal,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${tr.fromAccountName} → ${tr.toAccountName}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = RoutineeInkPrimary)
+                                Text(
+                                    "${if (isBill) "Card bill · Not in spend" else "Transfer · Not in spend"} · ${DateUtil.relativeDateLabel(tr.dateEpochDay)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RoutineeInkMuted
+                                )
+                            }
+                            Text(
+                                text = CurrencyFormatter.format(tr.amount, state.currency),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (isBill) IncomeIndigoPrimary else RoutineeTeal
+                            )
+                            IconButton(onClick = { onDeleteTransfer(tr.id) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete transfer", tint = RoutineeInkMuted, modifier = Modifier.size(17.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (grouped.isEmpty()) {
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),

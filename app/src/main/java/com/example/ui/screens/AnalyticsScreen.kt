@@ -574,6 +574,67 @@ fun AnalyticsScreen(
         // Dedicated Accounts & Payment Method Tab
         if (selectedTab == "Accounts") {
             item {
+                val billsPaid = state.cardBillsPaidInMonth(state.analyticsYear, state.analyticsMonth)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = AnalyticsSurface,
+                    border = BorderStroke(1.dp, AnalyticsBorder)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Cash vs Credit Cards", style = MaterialTheme.typography.titleLarge, color = AnalyticsTextPrimary)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column {
+                                Text("Bank Cash", style = MaterialTheme.typography.bodySmall, color = AnalyticsTextSecondary)
+                                Text(CurrencyFormatter.format(state.totalAccountsNetBalance, state.currency), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color(0xFF34D399))
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Cards Due", style = MaterialTheme.typography.bodySmall, color = AnalyticsTextSecondary)
+                                Text(CurrencyFormatter.format(state.totalCreditCardDue, state.currency), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color(0xFFFB7185))
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("Net Free Cash", style = MaterialTheme.typography.bodySmall, color = AnalyticsTextSecondary)
+                                Text(CurrencyFormatter.format(state.netFreeCash, state.currency), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = AnalyticsPurpleText)
+                            }
+                        }
+                        if (billsPaid > 0.0) {
+                            HorizontalDivider(color = AnalyticsBorder)
+                            Text(
+                                text = "Card bills paid this month: ${CurrencyFormatter.format(billsPaid, state.currency)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AnalyticsTextSecondary
+                            )
+                        }
+                        if (state.creditCardAccounts.isNotEmpty()) {
+                            HorizontalDivider(color = AnalyticsBorder)
+                            state.creditCardAccounts.forEach { card ->
+                                val ratio = state.creditCardUtilizationRatio(card)
+                                val pct = (ratio * 100f).roundToInt()
+                                val due = state.creditCardTotalDue(card).coerceAtLeast(0.0)
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("${card.name} (${pct}% used)", style = MaterialTheme.typography.bodySmall, color = AnalyticsTextPrimary)
+                                        Text(
+                                            "${CurrencyFormatter.format(due, state.currency)} / ${CurrencyFormatter.format(card.creditLimit, state.currency)}",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                            color = AnalyticsTextSecondary
+                                        )
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { ratio },
+                                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                                        color = if (pct >= 70) Color(0xFFFB7185) else if (pct >= 30) Color(0xFFFBBF24) else Color(0xFF34D399),
+                                        trackColor = AnalyticsSurfaceElevated,
+                                        strokeCap = StrokeCap.Round
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
                 val taggedPct = (taggedRatio * 100f).roundToInt()
                 Surface(
                     modifier = Modifier.fillMaxWidth(),

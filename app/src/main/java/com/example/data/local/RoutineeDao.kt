@@ -253,6 +253,25 @@ interface RoutineeDao {
     @Query("DELETE FROM accounts")
     suspend fun clearAccounts()
 
+    // Account Transfers & Credit Card Bill Payments
+    @Query("SELECT * FROM account_transfers ORDER BY dateEpochDay DESC, createdAt DESC")
+    fun observeAccountTransfers(): Flow<List<AccountTransferEntity>>
+
+    @Query("SELECT * FROM account_transfers ORDER BY dateEpochDay DESC, createdAt DESC")
+    suspend fun getAccountTransfersSnapshot(): List<AccountTransferEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAccountTransfer(transfer: AccountTransferEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAccountTransfers(transfers: List<AccountTransferEntity>)
+
+    @Query("DELETE FROM account_transfers WHERE id = :id")
+    suspend fun deleteAccountTransfer(id: Long)
+
+    @Query("DELETE FROM account_transfers")
+    suspend fun clearAccountTransfers()
+
     // Goals & Contributions
     @Query("SELECT * FROM goals ORDER BY isCompleted ASC, createdAt DESC")
     fun observeGoals(): Flow<List<GoalEntity>>

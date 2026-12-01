@@ -117,10 +117,33 @@ data class HabitLogEntity(
 data class AccountEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    val type: String, // "BANK", "CARD", "UPI", "CASH", "WALLET"
+    val type: String, // "BANK", "CREDIT_CARD", "CARD", "UPI", "CASH", "WALLET"
     val lastFour: String = "",
     val openingBalance: Double = 0.0,
     val accentHex: Long = 0xFF0E7361,
+    val createdAt: Long = System.currentTimeMillis(),
+    val creditLimit: Double = 0.0,
+    val dueDayOfMonth: Int = 5,
+    val statementDayOfMonth: Int? = null
+)
+
+@Entity(
+    tableName = "account_transfers",
+    indices = [
+        Index(value = ["fromAccountId"]),
+        Index(value = ["toAccountId"])
+    ]
+)
+data class AccountTransferEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val type: String, // "CARD_BILL", "BANK_TRANSFER", "ATM_CASH"
+    val fromAccountId: Long,
+    val fromAccountName: String,
+    val toAccountId: Long,
+    val toAccountName: String,
+    val amount: Double,
+    val dateEpochDay: Long,
+    val note: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
 

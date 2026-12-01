@@ -218,7 +218,11 @@ fun AddExpenseSheet(
 
     val matchingAccounts = remember(accounts, selectedPayment) {
         when (selectedPayment.uppercase()) {
-            "CARD" -> accounts.filter { it.type.equals("CARD", ignoreCase = true) || it.type.equals("BANK", ignoreCase = true) }
+            "CARD" -> accounts.filter {
+                it.type.equals("CREDIT_CARD", ignoreCase = true) ||
+                    it.type.equals("CARD", ignoreCase = true) ||
+                    it.type.equals("BANK", ignoreCase = true)
+            }
             "UPI" -> accounts.filter { it.type.equals("UPI", ignoreCase = true) || it.type.equals("BANK", ignoreCase = true) }
             "BANK" -> accounts.filter { it.type.equals("BANK", ignoreCase = true) }
             "WALLET" -> accounts.filter { it.type.equals("WALLET", ignoreCase = true) || it.type.equals("CASH", ignoreCase = true) }

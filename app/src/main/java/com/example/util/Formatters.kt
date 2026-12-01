@@ -181,6 +181,30 @@ object DateUtil {
         val left = daysLeftInCurrentMonth()
         return "1 $shortMonth – $lastDay $shortMonth · $left ${if (left == 1) "day" else "days"} left"
     }
+
+    fun nextDueEpochDay(dueDayOfMonth: Int, todayEpochDay: Long = todayEpochDay()): Long {
+        val (y, m) = yearMonthOf(todayEpochDay)
+        val clampedCur = dueDayOfMonth.coerceIn(1, daysInMonth(y, m))
+        val curCandidate = epochDayOf(y, m, clampedCur)
+        if (curCandidate >= todayEpochDay) return curCandidate
+        val (ny, nm) = shiftYearMonth(y, m, 1)
+        val clampedNext = dueDayOfMonth.coerceIn(1, daysInMonth(ny, nm))
+        return epochDayOf(ny, nm, clampedNext)
+    }
+
+    fun daysUntilDue(dueDayOfMonth: Int, todayEpochDay: Long = todayEpochDay()): Int {
+        return (nextDueEpochDay(dueDayOfMonth, todayEpochDay) - todayEpochDay).toInt()
+    }
+
+    fun lastStatementCloseEpochDay(statementDayOfMonth: Int, todayEpochDay: Long = todayEpochDay()): Long {
+        val (y, m) = yearMonthOf(todayEpochDay)
+        val clampedCur = statementDayOfMonth.coerceIn(1, daysInMonth(y, m))
+        val curCandidate = epochDayOf(y, m, clampedCur)
+        if (curCandidate <= todayEpochDay) return curCandidate
+        val (py, pm) = shiftYearMonth(y, m, -1)
+        val clampedPrev = statementDayOfMonth.coerceIn(1, daysInMonth(py, pm))
+        return epochDayOf(py, pm, clampedPrev)
+    }
 }
 
 object CurrencyFormatter {

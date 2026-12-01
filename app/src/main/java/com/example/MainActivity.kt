@@ -173,6 +173,7 @@ fun RoutineeApp(
                             showAddExpenseSheet = true
                         },
                         onDeleteExpense = viewModel::deleteExpense,
+                        onDeleteTransfer = viewModel::deleteAccountTransfer,
                         onGenerateCsv = viewModel::generateExpensesCsv,
                         onShowMessage = viewModel::emitToast
                     )
@@ -182,7 +183,9 @@ fun RoutineeApp(
                         onBack = viewModel::navigateBackToHome,
                         onAddAccount = viewModel::addAccount,
                         onUpdateAccount = viewModel::updateAccount,
-                        onDeleteAccount = viewModel::deleteAccount
+                        onDeleteAccount = viewModel::deleteAccount,
+                        onRecordTransfer = viewModel::recordAccountTransfer,
+                        onDeleteTransfer = viewModel::deleteAccountTransfer
                     )
 
                     RoutineeDestination.TASKS, RoutineeDestination.GOALS -> TasksHabitsScreen(

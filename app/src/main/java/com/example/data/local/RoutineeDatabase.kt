@@ -20,10 +20,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HabitEntity::class,
         HabitLogEntity::class,
         AccountEntity::class,
+        AccountTransferEntity::class,
         GoalEntity::class,
         GoalContributionEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class RoutineeDatabase : RoomDatabase() {
@@ -106,6 +107,33 @@ abstract class RoutineeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE accounts ADD COLUMN creditLimit REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN dueDayOfMonth INTEGER NOT NULL DEFAULT 5")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN statementDayOfMonth INTEGER")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS account_transfers (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        type TEXT NOT NULL,
+                        fromAccountId INTEGER NOT NULL,
+                        fromAccountName TEXT NOT NULL,
+                        toAccountId INTEGER NOT NULL,
+                        toAccountName TEXT NOT NULL,
+                        amount REAL NOT NULL,
+                        dateEpochDay INTEGER NOT NULL,
+                        note TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_account_transfers_fromAccountId ON account_transfers(fromAccountId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_account_transfers_toAccountId ON account_transfers(toAccountId)")
+            }
+        }
+
         fun getInstance(context: Context): RoutineeDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -113,7 +141,7 @@ abstract class RoutineeDatabase : RoomDatabase() {
                     RoutineeDatabase::class.java,
                     "routinee_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

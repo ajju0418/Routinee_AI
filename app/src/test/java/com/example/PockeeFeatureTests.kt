@@ -13,6 +13,7 @@ import com.example.data.local.HabitLogEntity
 import com.example.data.local.IncomeEntity
 import com.example.data.local.RoutineeDatabase
 import com.example.data.preferences.UserSettingsStore
+import com.example.ui.RoutineeUiState
 import com.example.ui.RoutineeViewModel
 import com.example.util.DateUtil
 import java.io.File
@@ -97,7 +98,7 @@ class PockeeFeatureTests {
         }
 
         val migratedDb = Room.databaseBuilder(context, RoutineeDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(RoutineeDatabase.MIGRATION_1_2)
+            .addMigrations(RoutineeDatabase.MIGRATION_1_2, RoutineeDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         try {
@@ -244,17 +245,17 @@ class PockeeFeatureTests {
         assertTrue(csv.contains("\"Dinner, \"\"special\"\"\""))
         assertTrue(csv.contains("Coral Card"))
 
-        val v2Json = repository.exportBackupJson()
-        val parsedRoot = JSONObject(v2Json)
+        val v3Json = repository.exportBackupJson()
+        val parsedRoot = JSONObject(v3Json)
         assertEquals("pockee", parsedRoot.getString("app"))
-        assertEquals(2, parsedRoot.getInt("version"))
+        assertEquals(3, parsedRoot.getInt("version"))
 
-        // Clear DB and restore v2 backup
+        // Clear DB and restore v3 backup
         repository.clearAllUserData()
         assertTrue(db.dao().getExpensesSnapshot().isEmpty())
 
-        val restoreV2 = repository.importBackupJson(v2Json)
-        assertTrue(restoreV2.isSuccess)
+        val restoreV3 = repository.importBackupJson(v3Json)
+        assertTrue(restoreV3.isSuccess)
         assertEquals(1, db.dao().getExpensesSnapshot().size)
         assertEquals(1, db.dao().getAccountsSnapshot().size)
 
@@ -280,5 +281,87 @@ class PockeeFeatureTests {
         assertEquals(1, restoredExpenses.size)
         assertEquals("Metro ticket", restoredExpenses.first().note)
         assertFalse(restoredExpenses.first().accountName.isNotEmpty())
+    }
+
+    @Test
+    fun `credit card bill payment deducts bank reduces card due splits billed unbilled and preserves net spend`() = runTest {
+        val today = DateUtil.todayEpochDay()
+        val bankId = repository.addAccount(AccountEntity(name = "HDFC Bank", type = "BANK", lastFour = "1122", openingBalance = 50000.0))
+        val cardId = repository.addAccount(
+            AccountEntity(
+                name = "Coral Card",
+                type = "CREDIT_CARD",
+                lastFour = "4321",
+                openingBalance = 2000.0,
+                creditLimit = 100000.0,
+                dueDayOfMonth = 5,
+                statementDayOfMonth = 15
+            )
+        )
+
+        val closeDay = DateUtil.lastStatementCloseEpochDay(15, today)
+        val billedPurchaseDay = closeDay - 2
+        val unbilledPurchaseDay = closeDay + 1
+
+        val billedExpense = ExpenseEntity(
+            amount = 8000.0,
+            categoryName = "Shopping",
+            categoryEmoji = "🛍️",
+            dateEpochDay = billedPurchaseDay,
+            paymentMethod = "Card",
+            accountId = cardId,
+            accountName = "Coral Card"
+        )
+        val unbilledExpense = ExpenseEntity(
+            amount = 3000.0,
+            categoryName = "Food",
+            categoryEmoji = "🍴",
+            dateEpochDay = unbilledPurchaseDay,
+            paymentMethod = "Card",
+            accountId = cardId,
+            accountName = "Coral Card"
+        )
+        repository.addExpense(billedExpense)
+        repository.addExpense(unbilledExpense)
+
+        val bankAcc = db.dao().getAccountsSnapshot().first { it.id == bankId }
+        val cardAcc = db.dao().getAccountsSnapshot().first { it.id == cardId }
+
+        // Pay ₹6,000 card bill from HDFC Bank
+        repository.recordAccountTransfer(
+            type = "CARD_BILL",
+            fromAccount = bankAcc,
+            toAccount = cardAcc,
+            amount = 6000.0,
+            dateEpochDay = today,
+            note = "Coral bill part pay"
+        )
+
+        val state = RoutineeUiState(
+            expenses = db.dao().getExpensesSnapshot(),
+            accounts = db.dao().getAccountsSnapshot(),
+            accountTransfers = db.dao().getAccountTransfersSnapshot()
+        )
+
+        // Bank balance = 50,000 - 6,000 = 44,000
+        assertEquals(44000.0, state.bankAccountBalance(bankAcc), 0.01)
+        // Total card due = 2,000 + 8,000 + 3,000 - 6,000 = 7,000
+        assertEquals(7000.0, state.creditCardTotalDue(cardAcc), 0.01)
+        assertEquals(3000.0, state.creditCardUnbilledSpend(cardAcc, today), 0.01)
+        assertEquals(4000.0, state.creditCardStatementDue(cardAcc, today), 0.01)
+        assertEquals(93000.0, state.creditCardAvailableLimit(cardAcc), 0.01)
+        // Net Free Cash = 44,000 - 7,000 = 37,000
+        assertEquals(37000.0, state.netFreeCash, 0.01)
+
+        // Ensure JSON v3 backup round-trips accountTransfers + credit card fields
+        val backupJson = repository.exportBackupJson()
+        repository.clearAllUserData()
+        assertTrue(repository.importBackupJson(backupJson).isSuccess)
+        val restoredTransfers = db.dao().getAccountTransfersSnapshot()
+        assertEquals(1, restoredTransfers.size)
+        assertEquals(6000.0, restoredTransfers.first().amount, 0.01)
+        val restoredCard = db.dao().getAccountsSnapshot().first { it.type == "CREDIT_CARD" }
+        assertEquals(100000.0, restoredCard.creditLimit, 0.01)
+        assertEquals(15, restoredCard.statementDayOfMonth)
     }
 }

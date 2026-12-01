@@ -2,6 +2,7 @@ package com.example.data
 
 import androidx.room.withTransaction
 import com.example.data.local.AccountEntity
+import com.example.data.local.AccountTransferEntity
 import com.example.data.local.BudgetEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.DefaultCategories
@@ -42,6 +43,7 @@ class RoutineeRepository(
     val habits: Flow<List<HabitEntity>> = dao.observeHabits()
     val habitLogs: Flow<List<HabitLogEntity>> = dao.observeHabitLogs()
     val accounts: Flow<List<AccountEntity>> = dao.observeAccounts()
+    val accountTransfers: Flow<List<AccountTransferEntity>> = dao.observeAccountTransfers()
     val goals: Flow<List<GoalEntity>> = dao.observeGoals()
     val goalContributions: Flow<List<GoalContributionEntity>> = dao.observeGoalContributions()
     val userSettings: Flow<UserProfileSettings> = settingsStore.settingsFlow
@@ -77,10 +79,37 @@ class RoutineeRepository(
 
     suspend fun deleteCategory(id: Long) = dao.deleteCategory(id)
 
-    // Accounts
+    // Accounts & Transfers / Card Bills
     suspend fun addAccount(account: AccountEntity): Long = dao.insertAccount(account)
     suspend fun updateAccount(account: AccountEntity) = dao.updateAccount(account)
     suspend fun deleteAccount(id: Long) = dao.deleteAccount(id)
+
+    suspend fun recordAccountTransfer(
+        type: String,
+        fromAccount: AccountEntity,
+        toAccount: AccountEntity,
+        amount: Double,
+        dateEpochDay: Long,
+        note: String
+    ): Long {
+        if (amount <= 0.0) return -1L
+        return db.withTransaction {
+            dao.insertAccountTransfer(
+                AccountTransferEntity(
+                    type = type,
+                    fromAccountId = fromAccount.id,
+                    fromAccountName = fromAccount.name,
+                    toAccountId = toAccount.id,
+                    toAccountName = toAccount.name,
+                    amount = amount,
+                    dateEpochDay = dateEpochDay,
+                    note = note.trim()
+                )
+            )
+        }
+    }
+
+    suspend fun deleteAccountTransfer(id: Long) = dao.deleteAccountTransfer(id)
 
     // Budgets
     suspend fun upsertBudget(categoryName: String, emoji: String, amount: Double) {
@@ -334,6 +363,7 @@ class RoutineeRepository(
             dao.clearTasks()
             dao.clearHabitLogs()
             dao.clearHabits()
+            dao.clearAccountTransfers()
             dao.clearAccounts()
             dao.clearGoalContributions()
             dao.clearGoals()
@@ -365,12 +395,12 @@ class RoutineeRepository(
         return "\"${raw.replace("\"", "\"\"")}\""
     }
 
-    // Portable JSON Backup Export (v2)
+    // Portable JSON Backup Export (v3)
     suspend fun exportBackupJson(): String {
         val settings = settingsStore.getSnapshot()
         val root = JSONObject().apply {
             put("app", "pockee")
-            put("version", 2)
+            put("version", 3)
             put("exportedAt", System.currentTimeMillis())
             put("settings", JSONObject().apply {
                 put("name", settings.name)
@@ -388,7 +418,25 @@ class RoutineeRepository(
                         put("lastFour", a.lastFour)
                         put("openingBalance", a.openingBalance)
                         put("accentHex", a.accentHex)
+                        put("creditLimit", a.creditLimit)
+                        put("dueDayOfMonth", a.dueDayOfMonth)
+                        if (a.statementDayOfMonth != null) put("statementDayOfMonth", a.statementDayOfMonth)
                         put("createdAt", a.createdAt)
+                    })
+                }
+            })
+            put("accountTransfers", JSONArray().apply {
+                dao.getAccountTransfersSnapshot().forEach { t ->
+                    put(JSONObject().apply {
+                        put("type", t.type)
+                        put("fromAccountId", t.fromAccountId)
+                        put("fromAccountName", t.fromAccountName)
+                        put("toAccountId", t.toAccountId)
+                        put("toAccountName", t.toAccountName)
+                        put("amount", t.amount)
+                        put("dateEpochDay", t.dateEpochDay)
+                        put("note", t.note)
+                        put("createdAt", t.createdAt)
                     })
                 }
             })
@@ -565,6 +613,27 @@ class RoutineeRepository(
                     lastFour = o.optString("lastFour", ""),
                     openingBalance = o.optDouble("openingBalance", 0.0),
                     accentHex = o.optLong("accentHex", 0xFF0E7361),
+                    creditLimit = o.optDouble("creditLimit", 0.0),
+                    dueDayOfMonth = o.optInt("dueDayOfMonth", 5),
+                    statementDayOfMonth = if (o.has("statementDayOfMonth") && !o.isNull("statementDayOfMonth")) o.getInt("statementDayOfMonth") else null,
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            }
+        }
+
+        val parsedTransfersRaw = mutableListOf<AccountTransferEntity>()
+        root.optJSONArray("accountTransfers")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                parsedTransfersRaw += AccountTransferEntity(
+                    type = o.optString("type", "CARD_BILL"),
+                    fromAccountId = o.getLong("fromAccountId"),
+                    fromAccountName = o.optString("fromAccountName", ""),
+                    toAccountId = o.getLong("toAccountId"),
+                    toAccountName = o.optString("toAccountName", ""),
+                    amount = o.getDouble("amount"),
+                    dateEpochDay = o.getLong("dateEpochDay"),
+                    note = o.optString("note", ""),
                     createdAt = o.optLong("createdAt", System.currentTimeMillis())
                 )
             }
@@ -766,6 +835,7 @@ class RoutineeRepository(
             dao.clearTasks()
             dao.clearHabitLogs()
             dao.clearHabits()
+            dao.clearAccountTransfers()
             dao.clearAccounts()
             dao.clearCategories()
 
@@ -775,6 +845,13 @@ class RoutineeRepository(
             parsedAccounts.forEach { (oldId, acc) ->
                 accountIdMap[oldId] = dao.insertAccount(acc)
             }
+
+            val mappedTransfers = parsedTransfersRaw.mapNotNull { t ->
+                val newFrom = accountIdMap[t.fromAccountId] ?: return@mapNotNull null
+                val newTo = accountIdMap[t.toAccountId] ?: return@mapNotNull null
+                t.copy(fromAccountId = newFrom, toAccountId = newTo)
+            }
+            dao.insertAccountTransfers(mappedTransfers)
 
             val mappedExpenses = parsedExpensesRaw.map { (oldAccId, exp) ->
                 exp.copy(accountId = oldAccId?.let { accountIdMap[it] })

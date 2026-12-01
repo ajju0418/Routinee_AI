@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.RoutineeRepository
 import com.example.data.local.AccountEntity
+import com.example.data.local.AccountTransferEntity
 import com.example.data.local.BudgetEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.ExpenseEntity
@@ -91,6 +92,7 @@ data class RoutineeUiState(
     val habitsWithStats: List<HabitWithStats> = emptyList(),
     val habitLogsByHabitId: Map<Long, Set<Long>> = emptyMap(),
     val accounts: List<AccountEntity> = emptyList(),
+    val accountTransfers: List<AccountTransferEntity> = emptyList(),
     val goals: List<GoalEntity> = emptyList(),
     val goalContributions: List<GoalContributionEntity> = emptyList(),
     val analyticsYear: Int = DateUtil.currentYearMonth().first,
@@ -151,8 +153,17 @@ data class RoutineeUiState(
     val netLentBalance: Double
         get() = totalYouWillGet - totalYouOwe
 
+    fun isCreditCard(account: AccountEntity): Boolean =
+        account.type.equals("CREDIT_CARD", ignoreCase = true) || account.type.equals("CARD", ignoreCase = true)
+
+    val bankAssetAccounts: List<AccountEntity>
+        get() = accounts.filter { !isCreditCard(it) }
+
+    val creditCardAccounts: List<AccountEntity>
+        get() = accounts.filter { isCreditCard(it) }
+
     val totalAccountsOpeningBalance: Double
-        get() = accounts.sumOf { it.openingBalance }
+        get() = bankAssetAccounts.sumOf { it.openingBalance }
 
     fun accountSpendAllTime(accountId: Long): Double =
         expenses.filter { it.accountId == accountId }.sumOf { it.amount }
@@ -160,8 +171,67 @@ data class RoutineeUiState(
     fun accountSpendThisMonth(accountId: Long): Double =
         thisMonthExpenses.filter { it.accountId == accountId }.sumOf { it.amount }
 
+    fun transfersOutOf(accountId: Long): Double =
+        accountTransfers.filter { it.fromAccountId == accountId }.sumOf { it.amount }
+
+    fun transfersInto(accountId: Long): Double =
+        accountTransfers.filter { it.toAccountId == accountId }.sumOf { it.amount }
+
+    /** Net cash available in an asset account (Bank, UPI, Wallet, Cash). */
+    fun bankAccountBalance(account: AccountEntity): Double =
+        account.openingBalance - accountSpendAllTime(account.id) - transfersOutOf(account.id) + transfersInto(account.id)
+
+    /** Total unpaid balance on a Credit Card (initial due + all card swipes - all card bill payments). */
+    fun creditCardTotalDue(card: AccountEntity): Double =
+        card.openingBalance + accountSpendAllTime(card.id) - transfersInto(card.id)
+
+    /** Unbilled card purchases strictly after the most recent statement closing day. */
+    fun creditCardUnbilledSpend(card: AccountEntity, todayEpochDay: Long = today): Double {
+        val stmtDay = card.statementDayOfMonth ?: return 0.0
+        val closeDay = DateUtil.lastStatementCloseEpochDay(stmtDay, todayEpochDay)
+        val rawUnbilled = expenses.filter { it.accountId == card.id && it.dateEpochDay > closeDay }.sumOf { it.amount }
+        val due = creditCardTotalDue(card).coerceAtLeast(0.0)
+        return rawUnbilled.coerceAtMost(due)
+    }
+
+    /** Statement bill currently due (Total Due minus Unbilled Spend). */
+    fun creditCardStatementDue(card: AccountEntity, todayEpochDay: Long = today): Double {
+        val due = creditCardTotalDue(card).coerceAtLeast(0.0)
+        if (card.statementDayOfMonth == null) return due
+        val unbilled = creditCardUnbilledSpend(card, todayEpochDay)
+        return (due - unbilled).coerceAtLeast(0.0)
+    }
+
+    fun creditCardAvailableLimit(card: AccountEntity): Double {
+        val due = creditCardTotalDue(card).coerceAtLeast(0.0)
+        return (card.creditLimit - due).coerceAtLeast(0.0)
+    }
+
+    fun creditCardUtilizationRatio(card: AccountEntity): Float {
+        if (card.creditLimit <= 0.0) return 0f
+        val due = creditCardTotalDue(card).coerceAtLeast(0.0)
+        return (due / card.creditLimit).toFloat().coerceIn(0f, 1f)
+    }
+
     val totalAccountsNetBalance: Double
-        get() = accounts.sumOf { it.openingBalance - accountSpendAllTime(it.id) }
+        get() = bankAssetAccounts.sumOf { bankAccountBalance(it) }
+
+    val totalCreditCardDue: Double
+        get() = creditCardAccounts.sumOf { creditCardTotalDue(it).coerceAtLeast(0.0) }
+
+    val totalCreditCardLimit: Double
+        get() = creditCardAccounts.sumOf { it.creditLimit.coerceAtLeast(0.0) }
+
+    val totalCreditCardAvailable: Double
+        get() = creditCardAccounts.sumOf { creditCardAvailableLimit(it) }
+
+    val netFreeCash: Double
+        get() = totalAccountsNetBalance - totalCreditCardDue
+
+    fun cardBillsPaidInMonth(year: Int, month: Int): Double =
+        accountTransfers.filter {
+            it.type == "CARD_BILL" && DateUtil.yearMonthOf(it.dateEpochDay) == (year to month)
+        }.sumOf { it.amount }
 
     fun categoryBreakdownFor(year: Int, month: Int): List<CategorySpendSummary> {
         val monthItems = expenses.filter { DateUtil.yearMonthOf(it.dateEpochDay) == (year to month) }
@@ -299,11 +369,12 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
 
     private val financePart3 = combine(
         repository.accounts,
+        repository.accountTransfers,
         repository.goals,
         repository.goalContributions,
         repository.incomeLogs
-    ) { accounts, goals, goalContributions, incomeLogs ->
-        FinanceSlice3(accounts, goals, goalContributions, incomeLogs)
+    ) { accounts, transfers, goals, goalContributions, incomeLogs ->
+        FinanceSlice3(accounts, transfers, goals, goalContributions, incomeLogs)
     }
 
     val uiState: StateFlow<RoutineeUiState> = combine(
@@ -328,6 +399,7 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
             habitsWithStats = computeHabitStats(p2.habits, p2.habitLogs),
             habitLogsByHabitId = logsByHabit,
             accounts = p3.accounts,
+            accountTransfers = p3.accountTransfers,
             goals = p3.goals,
             goalContributions = p3.goalContributions,
             analyticsYear = ym.first,
@@ -437,13 +509,16 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // Accounts
+    // Accounts & Card Bill Transfers
     fun addAccount(
         name: String,
         type: String,
         lastFour: String,
         openingBalance: Double,
-        accentHex: Long
+        accentHex: Long,
+        creditLimit: Double = 0.0,
+        dueDayOfMonth: Int = 5,
+        statementDayOfMonth: Int? = null
     ) {
         viewModelScope.launch {
             repository.addAccount(
@@ -452,10 +527,13 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
                     type = type,
                     lastFour = lastFour.trim(),
                     openingBalance = openingBalance,
-                    accentHex = accentHex
+                    accentHex = accentHex,
+                    creditLimit = creditLimit,
+                    dueDayOfMonth = dueDayOfMonth,
+                    statementDayOfMonth = statementDayOfMonth
                 )
             )
-            emitToast("Account added")
+            emitToast(if (type == "CREDIT_CARD") "Credit card added" else "Account added")
         }
     }
 
@@ -470,6 +548,32 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             repository.deleteAccount(id)
             emitToast("Account deleted")
+        }
+    }
+
+    fun recordAccountTransfer(
+        type: String,
+        fromAccount: AccountEntity,
+        toAccount: AccountEntity,
+        amount: Double,
+        dateEpochDay: Long,
+        note: String
+    ) {
+        viewModelScope.launch {
+            repository.recordAccountTransfer(type, fromAccount, toAccount, amount, dateEpochDay, note)
+            val msg = when (type) {
+                "CARD_BILL" -> "Paid ${toAccount.name} bill from ${fromAccount.name}"
+                "ATM_CASH" -> "Withdrew cash from ${fromAccount.name}"
+                else -> "Transferred to ${toAccount.name}"
+            }
+            emitToast(msg)
+        }
+    }
+
+    fun deleteAccountTransfer(id: Long) {
+        viewModelScope.launch {
+            repository.deleteAccountTransfer(id)
+            emitToast("Transfer removed")
         }
     }
 
@@ -874,6 +978,7 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
 
     private data class FinanceSlice3(
         val accounts: List<AccountEntity>,
+        val accountTransfers: List<AccountTransferEntity>,
         val goals: List<GoalEntity>,
         val goalContributions: List<GoalContributionEntity>,
         val incomeLogs: List<IncomeLogEntity>
