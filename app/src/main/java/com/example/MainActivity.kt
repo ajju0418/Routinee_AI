@@ -32,10 +32,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.local.ExpenseEntity
 import com.example.ui.RoutineeDestination
 import com.example.ui.RoutineeViewModel
 import com.example.ui.components.RoutineeDrawerContent
 import com.example.ui.components.RoutineeFloatingBottomBar
+import com.example.ui.screens.AccountsScreen
 import com.example.ui.screens.AddExpenseSheet
 import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.BudgetScreen
@@ -89,6 +91,7 @@ fun RoutineeApp(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showAddExpenseSheet by remember { mutableStateOf(false) }
+    var editingExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
 
     LaunchedEffect(destination) {
         onUpdateSystemBars(destination == RoutineeDestination.ANALYTICS)
@@ -100,12 +103,10 @@ fun RoutineeApp(
         }
     }
 
-    // Close drawer first on back press
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
     }
 
-    // Return to Home on back press from any non-Home screen
     BackHandler(enabled = !drawerState.isOpen && destination != RoutineeDestination.HOME) {
         viewModel.navigateBackToHome()
     }
@@ -130,7 +131,7 @@ fun RoutineeApp(
             Crossfade(
                 targetState = destination,
                 animationSpec = tween(durationMillis = 200),
-                label = "routineeScreenTransition",
+                label = "pockeeScreenTransition",
                 modifier = Modifier.fillMaxSize()
             ) { current ->
                 when (current) {
@@ -138,7 +139,14 @@ fun RoutineeApp(
                         state = state,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onRefresh = viewModel::refreshSummaryFeedback,
-                        onAddExpense = { showAddExpenseSheet = true },
+                        onAddExpense = {
+                            editingExpense = null
+                            showAddExpenseSheet = true
+                        },
+                        onEditExpense = { exp ->
+                            editingExpense = exp
+                            showAddExpenseSheet = true
+                        },
                         onNavigate = viewModel::navigateTo,
                         onSelectWallet = viewModel::updateWallet,
                         onDeleteExpense = viewModel::deleteExpense
@@ -156,24 +164,52 @@ fun RoutineeApp(
                     RoutineeDestination.HISTORY -> HistoryScreen(
                         state = state,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
-                        onAddExpense = { showAddExpenseSheet = true },
-                        onDeleteExpense = viewModel::deleteExpense
+                        onAddExpense = {
+                            editingExpense = null
+                            showAddExpenseSheet = true
+                        },
+                        onEditExpense = { exp ->
+                            editingExpense = exp
+                            showAddExpenseSheet = true
+                        },
+                        onDeleteExpense = viewModel::deleteExpense,
+                        onGenerateCsv = viewModel::generateExpensesCsv,
+                        onShowMessage = viewModel::emitToast
                     )
 
-                    RoutineeDestination.TASKS -> TasksHabitsScreen(
+                    RoutineeDestination.ACCOUNTS -> AccountsScreen(
                         state = state,
+                        onBack = viewModel::navigateBackToHome,
+                        onAddAccount = viewModel::addAccount,
+                        onUpdateAccount = viewModel::updateAccount,
+                        onDeleteAccount = viewModel::deleteAccount
+                    )
+
+                    RoutineeDestination.TASKS, RoutineeDestination.GOALS -> TasksHabitsScreen(
+                        state = state,
+                        initialTab = if (current == RoutineeDestination.GOALS) "GOALS" else "TASKS",
                         onAddTask = viewModel::addTask,
+                        onUpdateTask = viewModel::updateTask,
                         onToggleTask = viewModel::toggleTask,
                         onDeleteTask = viewModel::deleteTask,
                         onAddHabit = viewModel::addHabit,
+                        onAddHabitsBulk = viewModel::addHabitsBulk,
+                        onUpdateHabit = viewModel::updateHabit,
                         onToggleHabitToday = viewModel::toggleHabitToday,
-                        onDeleteHabit = viewModel::deleteHabit
+                        onToggleHabitOnDate = viewModel::toggleHabitOnDate,
+                        onDeleteHabit = viewModel::deleteHabit,
+                        onAddGoal = viewModel::addGoal,
+                        onUpdateGoal = viewModel::updateGoal,
+                        onContributeGoal = viewModel::addGoalContribution,
+                        onToggleGoalCompleted = viewModel::toggleGoalCompleted,
+                        onDeleteGoal = viewModel::deleteGoal
                     )
 
                     RoutineeDestination.INCOME -> IncomeScreen(
                         state = state,
                         onBack = viewModel::navigateBackToHome,
                         onAddIncome = viewModel::addIncome,
+                        onUpdateIncome = viewModel::updateIncome,
                         onToggleActive = viewModel::toggleIncomeActive,
                         onDeleteIncome = viewModel::deleteIncome
                     )
@@ -183,6 +219,7 @@ fun RoutineeApp(
                         onBack = viewModel::navigateBackToHome,
                         onNavigate = viewModel::navigateTo,
                         onAddSaving = viewModel::addSaving,
+                        onUpdateSaving = viewModel::updateSaving,
                         onDeleteSaving = viewModel::deleteSaving
                     )
 
@@ -190,6 +227,7 @@ fun RoutineeApp(
                         state = state,
                         onBack = viewModel::navigateBackToHome,
                         onAddRecord = viewModel::addLentBorrowed,
+                        onUpdateRecord = viewModel::updateLentBorrowed,
                         onRecordPartPayment = viewModel::recordPartPayment,
                         onToggleSettled = viewModel::toggleSettled,
                         onDeleteRecord = viewModel::deleteLentBorrowed
@@ -199,7 +237,8 @@ fun RoutineeApp(
                         state = state,
                         onBack = viewModel::navigateBackToHome,
                         onShiftMonth = viewModel::shiftAnalyticsMonth,
-                        onRefresh = viewModel::refreshSummaryFeedback
+                        onRefresh = viewModel::refreshSummaryFeedback,
+                        onManageAccounts = { viewModel.navigateTo(RoutineeDestination.ACCOUNTS) }
                     )
 
                     RoutineeDestination.SETTINGS -> SettingsScreen(
@@ -209,6 +248,7 @@ fun RoutineeApp(
                         onUpdateProfile = viewModel::updateProfile,
                         onUpdateCurrency = viewModel::updateCurrency,
                         onRequestExportJson = viewModel::exportBackup,
+                        onRequestExportCsv = { viewModel.generateExpensesCsv(state.expenses) },
                         onImportJson = viewModel::importBackup,
                         onClearAllData = viewModel::clearAllData,
                         onShowMessage = viewModel::emitToast
@@ -216,7 +256,6 @@ fun RoutineeApp(
                 }
             }
 
-            // Snackbar positioned cleanly above floating bottom navigation bar
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
@@ -225,11 +264,13 @@ fun RoutineeApp(
                     .padding(bottom = 96.dp, start = 16.dp, end = 16.dp)
             )
 
-            // Persistent 5-Slot Floating Bottom Navigation Bar
             RoutineeFloatingBottomBar(
                 currentDestination = destination,
                 onSelectDestination = viewModel::navigateTo,
-                onAddExpenseClick = { showAddExpenseSheet = true },
+                onAddExpenseClick = {
+                    editingExpense = null
+                    showAddExpenseSheet = true
+                },
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
@@ -238,10 +279,19 @@ fun RoutineeApp(
     if (showAddExpenseSheet) {
         AddExpenseSheet(
             categories = state.categories,
+            accounts = state.accounts,
             currency = state.currency,
-            onDismiss = { showAddExpenseSheet = false },
+            editingExpense = editingExpense,
+            onDismiss = {
+                editingExpense = null
+                showAddExpenseSheet = false
+            },
             onSaveExpense = viewModel::addExpense,
-            onAddCustomCategory = viewModel::addCustomCategory
+            onUpdateExpense = viewModel::updateExpense,
+            onAddCustomCategory = viewModel::addCustomCategory,
+            onUpdateCustomCategory = viewModel::updateCustomCategory,
+            onDeleteCustomCategory = viewModel::deleteCustomCategory,
+            onNavigateToAccounts = { viewModel.navigateTo(RoutineeDestination.ACCOUNTS) }
         )
     }
 }

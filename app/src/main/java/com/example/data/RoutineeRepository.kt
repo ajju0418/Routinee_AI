@@ -1,22 +1,29 @@
 package com.example.data
 
 import androidx.room.withTransaction
+import com.example.data.local.AccountEntity
 import com.example.data.local.BudgetEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.DefaultCategories
 import com.example.data.local.ExpenseEntity
+import com.example.data.local.GoalContributionEntity
+import com.example.data.local.GoalEntity
 import com.example.data.local.HabitEntity
 import com.example.data.local.HabitLogEntity
 import com.example.data.local.IncomeEntity
+import com.example.data.local.IncomeLogEntity
 import com.example.data.local.LentBorrowedEntity
 import com.example.data.local.RoutineeDatabase
 import com.example.data.local.SavingsEntity
 import com.example.data.local.TaskEntity
 import com.example.data.preferences.UserProfileSettings
 import com.example.data.preferences.UserSettingsStore
+import com.example.util.DateUtil
+import java.util.Calendar
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToLong
 
 class RoutineeRepository(
     private val db: RoutineeDatabase,
@@ -28,11 +35,15 @@ class RoutineeRepository(
     val categories: Flow<List<CategoryEntity>> = dao.observeCategories()
     val budgets: Flow<List<BudgetEntity>> = dao.observeBudgets()
     val incomes: Flow<List<IncomeEntity>> = dao.observeIncomes()
+    val incomeLogs: Flow<List<IncomeLogEntity>> = dao.observeIncomeLogs()
     val savings: Flow<List<SavingsEntity>> = dao.observeSavings()
     val lentBorrowed: Flow<List<LentBorrowedEntity>> = dao.observeLentBorrowed()
     val tasks: Flow<List<TaskEntity>> = dao.observeTasks()
     val habits: Flow<List<HabitEntity>> = dao.observeHabits()
     val habitLogs: Flow<List<HabitLogEntity>> = dao.observeHabitLogs()
+    val accounts: Flow<List<AccountEntity>> = dao.observeAccounts()
+    val goals: Flow<List<GoalEntity>> = dao.observeGoals()
+    val goalContributions: Flow<List<GoalContributionEntity>> = dao.observeGoalContributions()
     val userSettings: Flow<UserProfileSettings> = settingsStore.settingsFlow
 
     suspend fun ensureDefaultCategories() {
@@ -43,6 +54,7 @@ class RoutineeRepository(
 
     // Expenses & Categories
     suspend fun addExpense(expense: ExpenseEntity) = dao.insertExpense(expense)
+    suspend fun updateExpense(expense: ExpenseEntity) = dao.updateExpense(expense)
     suspend fun deleteExpense(id: Long) = dao.deleteExpense(id)
 
     suspend fun addCustomCategory(name: String, emoji: String, tintHex: Long = 0xFFE6F4F0) {
@@ -58,6 +70,17 @@ class RoutineeRepository(
             )
         }
     }
+
+    suspend fun updateCustomCategory(category: CategoryEntity) {
+        dao.updateCategory(category.copy(name = category.name.trim()))
+    }
+
+    suspend fun deleteCategory(id: Long) = dao.deleteCategory(id)
+
+    // Accounts
+    suspend fun addAccount(account: AccountEntity): Long = dao.insertAccount(account)
+    suspend fun updateAccount(account: AccountEntity) = dao.updateAccount(account)
+    suspend fun deleteAccount(id: Long) = dao.deleteAccount(id)
 
     // Budgets
     suspend fun upsertBudget(categoryName: String, emoji: String, amount: Double) {
@@ -94,18 +117,132 @@ class RoutineeRepository(
 
     suspend fun deleteBudget(id: Long) = dao.deleteBudget(id)
 
-    // Incomes
-    suspend fun addIncome(income: IncomeEntity) = dao.insertIncome(income)
+    // Incomes & Payday Auto-Save Automation
+    suspend fun addIncome(income: IncomeEntity): Long = dao.insertIncome(income)
+    suspend fun updateIncome(income: IncomeEntity) = dao.updateIncome(income)
     suspend fun toggleIncomeActive(income: IncomeEntity) =
         dao.updateIncome(income.copy(isActive = !income.isActive))
     suspend fun deleteIncome(id: Long) = dao.deleteIncome(id)
 
+    /**
+     * Checks active MONTHLY incomes and idempotently records an IncomeLogEntity
+     * (plus an AUTO SavingsEntity if autoSavePercent > 0) once per (incomeId, yearMonth)
+     * whenever the clamped payday for the target month has been reached or startFrom == "THIS_MONTH".
+     */
+    suspend fun processDuePaydays(todayEpochDay: Long = DateUtil.todayEpochDay()): Int {
+        val cal = DateUtil.epochDayToCalendar(todayEpochDay)
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH)
+        val dayOfMonth = cal.get(Calendar.DAY_OF_MONTH)
+        val currentYmKey = DateUtil.yearMonthKey(year, month)
+        val maxDayInMonth = DateUtil.daysInMonth(year, month)
+
+        var processedCount = 0
+        db.withTransaction {
+            val activeMonthly = dao.getIncomesSnapshot().filter { it.type == "MONTHLY" && it.isActive }
+            for (income in activeMonthly) {
+                if (income.lastProcessedYearMonth >= currentYmKey) continue
+                if (dao.countIncomeLogForMonth(income.id, currentYmKey) > 0) continue
+
+                val createdYmKey = DateUtil.yearMonthKeyOf(income.dateEpochDay)
+                if (income.startFrom == "NEXT_PAYDAY" && createdYmKey == currentYmKey) {
+                    continue
+                }
+
+                val clampedPayDay = income.payDay.coerceIn(1, maxDayInMonth)
+                val shouldProcess = (income.startFrom == "THIS_MONTH") || (dayOfMonth >= clampedPayDay)
+                if (!shouldProcess) continue
+
+                val payDateEpochDay = DateUtil.epochDayOf(year, month, clampedPayDay)
+                val pct = income.autoSavePercent.coerceIn(0.0, 100.0)
+                val autoSaved = if (pct > 0.0) {
+                    ((income.amount * pct / 100.0) * 100.0).roundToLong() / 100.0
+                } else 0.0
+
+                val logId = dao.insertIncomeLog(
+                    IncomeLogEntity(
+                        incomeId = income.id,
+                        incomeName = income.name,
+                        amount = income.amount,
+                        autoSavedAmount = autoSaved,
+                        yearMonth = currentYmKey,
+                        payDateEpochDay = payDateEpochDay
+                    )
+                )
+                if (logId != -1L) {
+                    dao.updateIncome(income.copy(lastProcessedYearMonth = currentYmKey))
+                    if (autoSaved > 0.0) {
+                        val pctLabel = if (pct % 1.0 == 0.0) "${pct.toInt()}%" else "${pct}%"
+                        dao.insertSaving(
+                            SavingsEntity(
+                                amount = autoSaved,
+                                type = "AUTO",
+                                dateEpochDay = payDateEpochDay,
+                                note = "Auto-save ($pctLabel) · ${income.name}"
+                            )
+                        )
+                    }
+                    processedCount++
+                }
+            }
+        }
+        return processedCount
+    }
+
     // Savings
     suspend fun addSaving(saving: SavingsEntity) = dao.insertSaving(saving)
+    suspend fun updateSaving(saving: SavingsEntity) = dao.updateSaving(saving)
     suspend fun deleteSaving(id: Long) = dao.deleteSaving(id)
+
+    // Goals & Contributions
+    suspend fun addGoal(goal: GoalEntity): Long = dao.insertGoal(goal)
+    suspend fun updateGoal(goal: GoalEntity) = dao.updateGoal(goal)
+    suspend fun toggleGoalCompleted(goal: GoalEntity) =
+        dao.updateGoal(goal.copy(isCompleted = !goal.isCompleted))
+
+    suspend fun addGoalContribution(
+        goal: GoalEntity,
+        amount: Double,
+        dateEpochDay: Long,
+        note: String,
+        alsoRecordSavings: Boolean
+    ) {
+        if (amount <= 0.0) return
+        db.withTransaction {
+            val newSaved = goal.savedAmount + amount
+            val completed = goal.isCompleted || newSaved >= goal.targetAmount - 0.005
+            dao.insertGoalContribution(
+                GoalContributionEntity(
+                    goalId = goal.id,
+                    amount = amount,
+                    dateEpochDay = dateEpochDay,
+                    note = note.trim()
+                )
+            )
+            dao.updateGoal(goal.copy(savedAmount = newSaved, isCompleted = completed))
+            if (alsoRecordSavings) {
+                dao.insertSaving(
+                    SavingsEntity(
+                        amount = amount,
+                        type = "MANUAL",
+                        dateEpochDay = dateEpochDay,
+                        note = if (note.isNotBlank()) "Goal: ${goal.title} · ${note.trim()}" else "Goal: ${goal.title}"
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun deleteGoal(id: Long) {
+        db.withTransaction {
+            dao.deleteGoalContributionsForGoal(id)
+            dao.deleteGoal(id)
+        }
+    }
 
     // Lent & Borrowed
     suspend fun addLentBorrowed(record: LentBorrowedEntity) = dao.insertLentBorrowed(record)
+    suspend fun updateLentBorrowed(record: LentBorrowedEntity) = dao.updateLentBorrowed(record)
     suspend fun recordPartPayment(record: LentBorrowedEntity, payment: Double) {
         val newPaid = (record.paidAmount + payment).coerceAtMost(record.amount)
         val settled = newPaid >= record.amount - 0.005
@@ -123,17 +260,48 @@ class RoutineeRepository(
     suspend fun deleteLentBorrowed(id: Long) = dao.deleteLentBorrowed(id)
 
     // Tasks
-    suspend fun addTask(title: String, description: String) {
-        dao.insertTask(TaskEntity(title = title.trim(), description = description.trim()))
+    suspend fun addTask(
+        title: String,
+        description: String,
+        priority: String = "Medium",
+        dueDateEpochDay: Long? = null,
+        category: String = ""
+    ) {
+        dao.insertTask(
+            TaskEntity(
+                title = title.trim(),
+                description = description.trim(),
+                priority = priority,
+                dueDateEpochDay = dueDateEpochDay,
+                category = category
+            )
+        )
     }
+    suspend fun updateTask(task: TaskEntity) = dao.updateTask(task)
     suspend fun toggleTask(task: TaskEntity) =
         dao.updateTask(task.copy(isCompleted = !task.isCompleted))
     suspend fun deleteTask(id: Long) = dao.deleteTask(id)
 
     // Habits
-    suspend fun addHabit(title: String, emoji: String, accentHex: Long) {
-        dao.insertHabit(HabitEntity(title = title.trim(), emoji = emoji, accentHex = accentHex))
+    suspend fun addHabit(title: String, emoji: String, accentHex: Long, category: String = "General") {
+        dao.insertHabit(
+            HabitEntity(
+                title = title.trim(),
+                emoji = emoji,
+                accentHex = accentHex,
+                category = category.ifBlank { "General" }
+            )
+        )
     }
+
+    suspend fun addHabitsBulk(habits: List<HabitEntity>) {
+        if (habits.isNotEmpty()) {
+            dao.insertHabits(habits)
+        }
+    }
+
+    suspend fun updateHabit(habit: HabitEntity) = dao.updateHabit(habit)
+
     suspend fun toggleHabitCheckIn(habitId: Long, epochDay: Long) {
         if (dao.isHabitLoggedOnDay(habitId, epochDay) > 0) {
             dao.deleteHabitLog(habitId, epochDay)
@@ -141,6 +309,7 @@ class RoutineeRepository(
             dao.insertHabitLog(HabitLogEntity(habitId = habitId, dateEpochDay = epochDay))
         }
     }
+
     suspend fun deleteHabit(id: Long) {
         db.withTransaction {
             dao.deleteHabitLogsForHabit(id)
@@ -159,22 +328,49 @@ class RoutineeRepository(
             dao.clearExpenses()
             dao.clearBudgets()
             dao.clearIncomes()
+            dao.clearIncomeLogs()
             dao.clearSavings()
             dao.clearLentBorrowed()
             dao.clearTasks()
             dao.clearHabitLogs()
             dao.clearHabits()
+            dao.clearAccounts()
+            dao.clearGoalContributions()
+            dao.clearGoals()
             dao.clearCategories()
             dao.insertCategories(DefaultCategories.presets)
         }
     }
 
-    // Portable JSON Backup Export
+    // CSV Export
+    fun exportExpensesCsv(expenses: List<ExpenseEntity>, currencySymbol: String): String {
+        val sb = StringBuilder()
+        sb.append("Date,Category,Amount,Currency,PaymentMethod,Account,Wallet,Note\n")
+        expenses.forEach { e ->
+            sb.append(csvEscape(DateUtil.formatIsoDate(e.dateEpochDay))).append(',')
+            sb.append(csvEscape(e.categoryName)).append(',')
+            sb.append(String.format(java.util.Locale.US, "%.2f", e.amount)).append(',')
+            sb.append(csvEscape(currencySymbol)).append(',')
+            sb.append(csvEscape(e.paymentMethod)).append(',')
+            sb.append(csvEscape(e.accountName)).append(',')
+            sb.append(csvEscape(e.wallet)).append(',')
+            sb.append(csvEscape(e.note)).append('\n')
+        }
+        return sb.toString()
+    }
+
+    private fun csvEscape(raw: String): String {
+        val needsQuote = raw.contains(',') || raw.contains('"') || raw.contains('\n') || raw.contains('\r')
+        if (!needsQuote) return raw
+        return "\"${raw.replace("\"", "\"\"")}\""
+    }
+
+    // Portable JSON Backup Export (v2)
     suspend fun exportBackupJson(): String {
         val settings = settingsStore.getSnapshot()
         val root = JSONObject().apply {
-            put("app", "Routinee")
-            put("version", 1)
+            put("app", "pockee")
+            put("version", 2)
             put("exportedAt", System.currentTimeMillis())
             put("settings", JSONObject().apply {
                 put("name", settings.name)
@@ -182,6 +378,19 @@ class RoutineeRepository(
                 put("currencySymbol", settings.currencySymbol)
                 put("activeWallet", settings.activeWallet)
                 put("memberSince", settings.memberSince)
+            })
+            put("accounts", JSONArray().apply {
+                dao.getAccountsSnapshot().forEach { a ->
+                    put(JSONObject().apply {
+                        put("id", a.id)
+                        put("name", a.name)
+                        put("type", a.type)
+                        put("lastFour", a.lastFour)
+                        put("openingBalance", a.openingBalance)
+                        put("accentHex", a.accentHex)
+                        put("createdAt", a.createdAt)
+                    })
+                }
             })
             put("categories", JSONArray().apply {
                 dao.getCategoriesSnapshot().forEach { c ->
@@ -203,6 +412,8 @@ class RoutineeRepository(
                         put("paymentMethod", e.paymentMethod)
                         put("note", e.note)
                         put("wallet", e.wallet)
+                        if (e.accountId != null) put("accountId", e.accountId)
+                        put("accountName", e.accountName)
                         put("createdAt", e.createdAt)
                     })
                 }
@@ -219,6 +430,7 @@ class RoutineeRepository(
             put("incomes", JSONArray().apply {
                 dao.getIncomesSnapshot().forEach { i ->
                     put(JSONObject().apply {
+                        put("id", i.id)
                         put("name", i.name)
                         put("type", i.type)
                         put("amount", i.amount)
@@ -226,7 +438,22 @@ class RoutineeRepository(
                         put("startFrom", i.startFrom)
                         put("isActive", i.isActive)
                         put("dateEpochDay", i.dateEpochDay)
+                        put("autoSavePercent", i.autoSavePercent)
+                        put("lastProcessedYearMonth", i.lastProcessedYearMonth)
                         put("createdAt", i.createdAt)
+                    })
+                }
+            })
+            put("incomeLogs", JSONArray().apply {
+                dao.getIncomeLogsSnapshot().forEach { l ->
+                    put(JSONObject().apply {
+                        put("incomeId", l.incomeId)
+                        put("incomeName", l.incomeName)
+                        put("amount", l.amount)
+                        put("autoSavedAmount", l.autoSavedAmount)
+                        put("yearMonth", l.yearMonth)
+                        put("payDateEpochDay", l.payDateEpochDay)
+                        put("createdAt", l.createdAt)
                     })
                 }
             })
@@ -238,6 +465,32 @@ class RoutineeRepository(
                         put("dateEpochDay", s.dateEpochDay)
                         put("note", s.note)
                         put("createdAt", s.createdAt)
+                    })
+                }
+            })
+            put("goals", JSONArray().apply {
+                dao.getGoalsSnapshot().forEach { g ->
+                    put(JSONObject().apply {
+                        put("id", g.id)
+                        put("title", g.title)
+                        put("targetAmount", g.targetAmount)
+                        put("savedAmount", g.savedAmount)
+                        if (g.targetDateEpochDay != null) put("targetDateEpochDay", g.targetDateEpochDay)
+                        put("emoji", g.emoji)
+                        put("accentHex", g.accentHex)
+                        put("isCompleted", g.isCompleted)
+                        put("createdAt", g.createdAt)
+                    })
+                }
+            })
+            put("goalContributions", JSONArray().apply {
+                dao.getGoalContributionsSnapshot().forEach { gc ->
+                    put(JSONObject().apply {
+                        put("goalId", gc.goalId)
+                        put("amount", gc.amount)
+                        put("dateEpochDay", gc.dateEpochDay)
+                        put("note", gc.note)
+                        put("createdAt", gc.createdAt)
                     })
                 }
             })
@@ -262,6 +515,9 @@ class RoutineeRepository(
                         put("title", t.title)
                         put("description", t.description)
                         put("isCompleted", t.isCompleted)
+                        put("priority", t.priority)
+                        if (t.dueDateEpochDay != null) put("dueDateEpochDay", t.dueDateEpochDay)
+                        put("category", t.category)
                         put("createdAt", t.createdAt)
                     })
                 }
@@ -273,6 +529,7 @@ class RoutineeRepository(
                         put("title", h.title)
                         put("emoji", h.emoji)
                         put("accentHex", h.accentHex)
+                        put("category", h.category)
                         put("createdAt", h.createdAt)
                     })
                 }
@@ -289,11 +546,28 @@ class RoutineeRepository(
         return root.toString(2)
     }
 
-    // Portable JSON Backup Restore
+    // Portable JSON Backup Restore (Supports both "pockee" v2 and legacy "Routinee" v1 backups)
     suspend fun importBackupJson(rawJson: String): Result<String> = runCatching {
         val root = JSONObject(rawJson)
-        if (root.optString("app") != "Routinee") {
-            error("Not a valid Routinee backup file")
+        val appTag = root.optString("app")
+        if (appTag != "pockee" && appTag != "Routinee") {
+            error("Not a valid pockee or Routinee backup file")
+        }
+
+        val parsedAccounts = mutableListOf<Pair<Long, AccountEntity>>()
+        root.optJSONArray("accounts")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val oldId = o.optLong("id", i.toLong() + 1)
+                parsedAccounts += oldId to AccountEntity(
+                    name = o.getString("name"),
+                    type = o.optString("type", "BANK"),
+                    lastFour = o.optString("lastFour", ""),
+                    openingBalance = o.optDouble("openingBalance", 0.0),
+                    accentHex = o.optLong("accentHex", 0xFF0E7361),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            }
         }
 
         val parsedCategories = mutableListOf<CategoryEntity>()
@@ -309,11 +583,12 @@ class RoutineeRepository(
             }
         }
 
-        val parsedExpenses = mutableListOf<ExpenseEntity>()
+        val parsedExpensesRaw = mutableListOf<Pair<Long?, ExpenseEntity>>()
         root.optJSONArray("expenses")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                parsedExpenses += ExpenseEntity(
+                val oldAccountId = if (o.has("accountId") && !o.isNull("accountId")) o.getLong("accountId") else null
+                parsedExpensesRaw += oldAccountId to ExpenseEntity(
                     amount = o.getDouble("amount"),
                     categoryName = o.getString("categoryName"),
                     categoryEmoji = o.optString("categoryEmoji", "🏷️"),
@@ -321,6 +596,8 @@ class RoutineeRepository(
                     paymentMethod = o.optString("paymentMethod", ""),
                     note = o.optString("note", ""),
                     wallet = o.optString("wallet", "My Money"),
+                    accountId = null,
+                    accountName = o.optString("accountName", ""),
                     createdAt = o.optLong("createdAt", System.currentTimeMillis())
                 )
             }
@@ -338,11 +615,12 @@ class RoutineeRepository(
             }
         }
 
-        val parsedIncomes = mutableListOf<IncomeEntity>()
+        val parsedIncomesRaw = mutableListOf<Pair<Long, IncomeEntity>>()
         root.optJSONArray("incomes")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                parsedIncomes += IncomeEntity(
+                val oldId = o.optLong("id", i.toLong() + 1)
+                parsedIncomesRaw += oldId to IncomeEntity(
                     name = o.getString("name"),
                     type = o.optString("type", "MONTHLY"),
                     amount = o.getDouble("amount"),
@@ -350,6 +628,24 @@ class RoutineeRepository(
                     startFrom = o.optString("startFrom", "THIS_MONTH"),
                     isActive = o.optBoolean("isActive", true),
                     dateEpochDay = o.optLong("dateEpochDay", 0L),
+                    autoSavePercent = o.optDouble("autoSavePercent", 0.0),
+                    lastProcessedYearMonth = o.optInt("lastProcessedYearMonth", 0),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            }
+        }
+
+        val parsedIncomeLogsRaw = mutableListOf<IncomeLogEntity>()
+        root.optJSONArray("incomeLogs")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                parsedIncomeLogsRaw += IncomeLogEntity(
+                    incomeId = o.getLong("incomeId"),
+                    incomeName = o.optString("incomeName", ""),
+                    amount = o.getDouble("amount"),
+                    autoSavedAmount = o.optDouble("autoSavedAmount", 0.0),
+                    yearMonth = o.getInt("yearMonth"),
+                    payDateEpochDay = o.getLong("payDateEpochDay"),
                     createdAt = o.optLong("createdAt", System.currentTimeMillis())
                 )
             }
@@ -369,6 +665,38 @@ class RoutineeRepository(
             }
         }
 
+        val parsedGoalsRaw = mutableListOf<Pair<Long, GoalEntity>>()
+        root.optJSONArray("goals")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val oldId = o.optLong("id", i.toLong() + 1)
+                parsedGoalsRaw += oldId to GoalEntity(
+                    title = o.getString("title"),
+                    targetAmount = o.getDouble("targetAmount"),
+                    savedAmount = o.optDouble("savedAmount", 0.0),
+                    targetDateEpochDay = if (o.has("targetDateEpochDay") && !o.isNull("targetDateEpochDay")) o.getLong("targetDateEpochDay") else null,
+                    emoji = o.optString("emoji", "🎯"),
+                    accentHex = o.optLong("accentHex", 0xFF6C3FC5),
+                    isCompleted = o.optBoolean("isCompleted", false),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            }
+        }
+
+        val parsedGoalContributionsRaw = mutableListOf<GoalContributionEntity>()
+        root.optJSONArray("goalContributions")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                parsedGoalContributionsRaw += GoalContributionEntity(
+                    goalId = o.getLong("goalId"),
+                    amount = o.getDouble("amount"),
+                    dateEpochDay = o.getLong("dateEpochDay"),
+                    note = o.optString("note", ""),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            }
+        }
+
         val parsedLent = mutableListOf<LentBorrowedEntity>()
         root.optJSONArray("lentBorrowed")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -379,7 +707,7 @@ class RoutineeRepository(
                     paidAmount = o.optDouble("paidAmount", 0.0),
                     personName = o.getString("personName"),
                     dateEpochDay = o.getLong("dateEpochDay"),
-                    paybackEpochDay = if (o.has("paybackEpochDay")) o.getLong("paybackEpochDay") else null,
+                    paybackEpochDay = if (o.has("paybackEpochDay") && !o.isNull("paybackEpochDay")) o.getLong("paybackEpochDay") else null,
                     note = o.optString("note", ""),
                     isSettled = o.optBoolean("isSettled", false),
                     createdAt = o.optLong("createdAt", System.currentTimeMillis())
@@ -395,6 +723,9 @@ class RoutineeRepository(
                     title = o.getString("title"),
                     description = o.optString("description", ""),
                     isCompleted = o.optBoolean("isCompleted", false),
+                    priority = o.optString("priority", "Medium"),
+                    dueDateEpochDay = if (o.has("dueDateEpochDay") && !o.isNull("dueDateEpochDay")) o.getLong("dueDateEpochDay") else null,
+                    category = o.optString("category", ""),
                     createdAt = o.optLong("createdAt", System.currentTimeMillis())
                 )
             }
@@ -409,6 +740,7 @@ class RoutineeRepository(
                     title = o.getString("title"),
                     emoji = o.optString("emoji", "🔥"),
                     accentHex = o.optLong("accentHex", 0xFF0D7C66),
+                    category = o.optString("category", "General"),
                     createdAt = o.optLong("createdAt", System.currentTimeMillis())
                 )
             }
@@ -425,32 +757,64 @@ class RoutineeRepository(
         db.withTransaction {
             dao.clearExpenses()
             dao.clearBudgets()
+            dao.clearIncomeLogs()
             dao.clearIncomes()
             dao.clearSavings()
+            dao.clearGoalContributions()
+            dao.clearGoals()
             dao.clearLentBorrowed()
             dao.clearTasks()
             dao.clearHabitLogs()
             dao.clearHabits()
+            dao.clearAccounts()
             dao.clearCategories()
 
             dao.insertCategories(if (parsedCategories.isEmpty()) DefaultCategories.presets else parsedCategories)
-            dao.insertExpenses(parsedExpenses)
+
+            val accountIdMap = mutableMapOf<Long, Long>()
+            parsedAccounts.forEach { (oldId, acc) ->
+                accountIdMap[oldId] = dao.insertAccount(acc)
+            }
+
+            val mappedExpenses = parsedExpensesRaw.map { (oldAccId, exp) ->
+                exp.copy(accountId = oldAccId?.let { accountIdMap[it] })
+            }
+            dao.insertExpenses(mappedExpenses)
             dao.upsertBudgets(parsedBudgets)
-            dao.insertIncomes(parsedIncomes)
+
+            val incomeIdMap = mutableMapOf<Long, Long>()
+            parsedIncomesRaw.forEach { (oldId, inc) ->
+                incomeIdMap[oldId] = dao.insertIncome(inc)
+            }
+            val mappedIncomeLogs = parsedIncomeLogsRaw.map { log ->
+                log.copy(incomeId = incomeIdMap[log.incomeId] ?: log.incomeId)
+            }
+            dao.insertIncomeLogs(mappedIncomeLogs)
+
             dao.insertSavings(parsedSavings)
+
+            val goalIdMap = mutableMapOf<Long, Long>()
+            parsedGoalsRaw.forEach { (oldId, goal) ->
+                goalIdMap[oldId] = dao.insertGoal(goal)
+            }
+            val mappedContributions = parsedGoalContributionsRaw.mapNotNull { gc ->
+                val newGoalId = goalIdMap[gc.goalId] ?: return@mapNotNull null
+                gc.copy(goalId = newGoalId)
+            }
+            dao.insertGoalContributions(mappedContributions)
+
             dao.insertLentBorrowedAll(parsedLent)
             dao.insertTasks(parsedTasks)
 
-            val idMap = mutableMapOf<Long, Long>()
+            val habitIdMap = mutableMapOf<Long, Long>()
             parsedHabits.forEach { (oldId, habit) ->
-                val newId = dao.insertHabit(habit)
-                idMap[oldId] = newId
+                habitIdMap[oldId] = dao.insertHabit(habit)
             }
-            val mappedLogs = parsedHabitLogs.mapNotNull { (oldHabitId, epochDay) ->
-                val newId = idMap[oldHabitId] ?: return@mapNotNull null
+            val mappedHabitLogs = parsedHabitLogs.mapNotNull { (oldHabitId, epochDay) ->
+                val newId = habitIdMap[oldHabitId] ?: return@mapNotNull null
                 HabitLogEntity(habitId = newId, dateEpochDay = epochDay)
             }
-            dao.insertHabitLogs(mappedLogs)
+            dao.insertHabitLogs(mappedHabitLogs)
         }
 
         root.optJSONObject("settings")?.let { s ->
@@ -465,6 +829,6 @@ class RoutineeRepository(
             )
         }
 
-        "Restored ${parsedExpenses.size} expenses, ${parsedBudgets.size} budgets, ${parsedTasks.size} tasks & ${parsedHabits.size} habits"
+        "Restored ${parsedExpensesRaw.size} expenses, ${parsedBudgets.size} budgets, ${parsedAccounts.size} accounts, ${parsedGoalsRaw.size} goals & ${parsedHabits.size} habits"
     }
 }

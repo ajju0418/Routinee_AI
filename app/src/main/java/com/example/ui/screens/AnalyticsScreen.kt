@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -84,7 +85,8 @@ fun AnalyticsScreen(
     state: RoutineeUiState,
     onBack: () -> Unit,
     onShiftMonth: (Int) -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onManageAccounts: () -> Unit = {}
 ) {
     var selectedTab by remember { mutableStateOf("Overview") }
     var selectedSliceIdx by remember(state.analyticsYear, state.analyticsMonth) { mutableStateOf<Int?>(null) }
@@ -95,6 +97,15 @@ fun AnalyticsScreen(
     val breakdown = remember(state.expenses, state.analyticsYear, state.analyticsMonth) {
         state.categoryBreakdownFor(state.analyticsYear, state.analyticsMonth)
     }
+    val methodBreakdown = remember(state.expenses, state.analyticsYear, state.analyticsMonth) {
+        state.paymentMethodBreakdownFor(state.analyticsYear, state.analyticsMonth)
+    }
+    val accountBreakdown = remember(state.expenses, state.accounts, state.analyticsYear, state.analyticsMonth) {
+        state.accountBreakdownFor(state.analyticsYear, state.analyticsMonth)
+    }
+    val taggedRatio = remember(state.expenses, state.analyticsYear, state.analyticsMonth) {
+        state.taggedExpenseRatioFor(state.analyticsYear, state.analyticsMonth)
+    }
     val trends = remember(state.expenses, state.incomes, state.savings, state.analyticsYear, state.analyticsMonth) {
         state.last6MonthsTrend()
     }
@@ -104,6 +115,7 @@ fun AnalyticsScreen(
             AnalyticsTabItem("Overview", "Overview", Icons.Filled.GridView),
             AnalyticsTabItem("Money", "Money", Icons.Outlined.SwapVert),
             AnalyticsTabItem("Spending", "Spending", Icons.Outlined.PieChartOutline),
+            AnalyticsTabItem("Accounts", "Accounts", Icons.Outlined.AccountBalance),
             AnalyticsTabItem("Trends", "Trends", Icons.Outlined.CalendarMonth)
         )
     }
@@ -554,6 +566,141 @@ fun AnalyticsScreen(
                             trackColor = AnalyticsSurfaceElevated,
                             strokeCap = StrokeCap.Round
                         )
+                    }
+                }
+            }
+        }
+
+        // Dedicated Accounts & Payment Method Tab
+        if (selectedTab == "Accounts") {
+            item {
+                val taggedPct = (taggedRatio * 100f).roundToInt()
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = AnalyticsSurface,
+                    border = BorderStroke(1.dp, AnalyticsBorder)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("Account Tagging", style = MaterialTheme.typography.titleLarge, color = AnalyticsTextPrimary)
+                                Text("$taggedPct% of transactions tagged this month", style = MaterialTheme.typography.bodySmall, color = AnalyticsTextSecondary)
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable(onClick = onManageAccounts),
+                                shape = RoundedCornerShape(14.dp),
+                                color = AnalyticsSurfaceElevated,
+                                border = BorderStroke(1.dp, AnalyticsBorder)
+                            ) {
+                                Text(
+                                    text = "Manage",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = AnalyticsPurpleText,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                        LinearProgressIndicator(
+                            progress = { taggedRatio.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(7.dp)
+                                .clip(CircleShape),
+                            color = Color(0xFF34D399),
+                            trackColor = AnalyticsSurfaceElevated,
+                            strokeCap = StrokeCap.Round
+                        )
+                    }
+                }
+            }
+
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = AnalyticsSurface,
+                    border = BorderStroke(1.dp, AnalyticsBorder)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("By Payment Method", style = MaterialTheme.typography.titleLarge, color = AnalyticsTextPrimary)
+                        if (methodBreakdown.isEmpty()) {
+                            Text("No expenses logged for this month yet.", style = MaterialTheme.typography.bodySmall, color = AnalyticsTextSecondary)
+                        } else {
+                            methodBreakdown.forEachIndexed { idx, item ->
+                                val barColor = ChartSliceColors[idx % ChartSliceColors.size]
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("${item.accountName} (${item.count})", style = MaterialTheme.typography.bodyMedium, color = AnalyticsTextPrimary)
+                                        Text(
+                                            "${CurrencyFormatter.format(item.amount, state.currency)} · ${item.percentage.roundToInt()}%",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = AnalyticsTextPrimary
+                                        )
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { (item.percentage / 100f).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                                        color = barColor,
+                                        trackColor = AnalyticsSurfaceElevated,
+                                        strokeCap = StrokeCap.Round
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = AnalyticsSurface,
+                    border = BorderStroke(1.dp, AnalyticsBorder)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("By Account / Card", style = MaterialTheme.typography.titleLarge, color = AnalyticsTextPrimary)
+                        if (accountBreakdown.isEmpty()) {
+                            Text(
+                                "Link your Bank Accounts, Cards, or UPI handles when adding expenses to see per-account analytics.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AnalyticsTextSecondary
+                            )
+                        } else {
+                            accountBreakdown.forEachIndexed { idx, item ->
+                                val barColor = ChartSliceColors[(idx + 2) % ChartSliceColors.size]
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("${item.accountName} (${item.count})", style = MaterialTheme.typography.bodyMedium, color = AnalyticsTextPrimary)
+                                        Text(
+                                            CurrencyFormatter.format(item.amount, state.currency),
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = AnalyticsTextPrimary
+                                        )
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { (item.percentage / 100f).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                                        color = barColor,
+                                        trackColor = AnalyticsSurfaceElevated,
+                                        strokeCap = StrokeCap.Round
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

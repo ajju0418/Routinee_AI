@@ -37,7 +37,10 @@ import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Storefront
@@ -100,20 +103,26 @@ import com.example.util.DateUtil
 fun IncomeScreen(
     state: RoutineeUiState,
     onBack: () -> Unit,
-    onAddIncome: (String, String, Double, Int, String, Long) -> Unit,
+    onAddIncome: (String, String, Double, Int, String, Long, Double) -> Unit,
+    onUpdateIncome: (IncomeEntity) -> Unit,
     onToggleActive: (IncomeEntity) -> Unit,
     onDeleteIncome: (Long) -> Unit
 ) {
-    var selectedTab by remember { mutableStateOf("MONTHLY") }
+    var selectedTab by remember { mutableStateOf("MONTHLY") } // MONTHLY | ONE_TIME | HISTORY
     var searchQuery by remember { mutableStateOf("") }
     var statusFilter by remember { mutableStateOf("All") }
     var showAddSheet by remember { mutableStateOf(false) }
+    var editingIncome by remember { mutableStateOf<IncomeEntity?>(null) }
 
     val monthlyList = state.incomes.filter { it.type == "MONTHLY" }
     val oneTimeList = state.incomes.filter { it.type == "ONE_TIME" }
 
     val visibleList = remember(state.incomes, selectedTab, searchQuery, statusFilter) {
-        val base = if (selectedTab == "MONTHLY") monthlyList else oneTimeList
+        val base = when (selectedTab) {
+            "MONTHLY" -> monthlyList
+            "ONE_TIME" -> oneTimeList
+            else -> emptyList()
+        }
         base.filter { inc ->
             val matchQuery = searchQuery.isBlank() || inc.name.contains(searchQuery.trim(), ignoreCase = true)
             val matchStatus = when (statusFilter) {
@@ -263,27 +272,37 @@ fun IncomeScreen(
                         onClick = { selectedTab = "ONE_TIME" },
                         modifier = Modifier.weight(1f)
                     )
+                    IncomeSegmentedTab(
+                        label = "History",
+                        count = state.incomeLogs.size,
+                        icon = Icons.Outlined.History,
+                        selected = selectedTab == "HISTORY",
+                        onClick = { selectedTab = "HISTORY" },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
 
         // White Search Bar
-        item {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text(if (selectedTab == "MONTHLY") "Search monthly income" else "Search one-time income", color = RoutineeInkMuted) },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = RoutineeInkMuted) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = RoutineeCardWhite,
-                    unfocusedContainerColor = RoutineeCardWhite,
-                    focusedBorderColor = IncomeIndigoPrimary,
-                    unfocusedBorderColor = RoutineeCardBorder
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
+        if (selectedTab != "HISTORY") {
+            item {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text(if (selectedTab == "MONTHLY") "Search monthly income" else "Search one-time income", color = RoutineeInkMuted) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = RoutineeInkMuted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = RoutineeCardWhite,
+                        unfocusedContainerColor = RoutineeCardWhite,
+                        focusedBorderColor = IncomeIndigoPrimary,
+                        unfocusedBorderColor = RoutineeCardBorder
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
 
         // Filter Pills: Solid Black active "All" (Matches Screenshot 18)
@@ -312,7 +331,93 @@ fun IncomeScreen(
             }
         }
 
-        if (visibleList.isEmpty()) {
+        if (selectedTab == "HISTORY") {
+            if (state.incomeLogs.isEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        color = RoutineeCardWhite,
+                        border = BorderStroke(1.dp, RoutineeCardBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 38.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(IncomeIndigoSoft),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.History, contentDescription = null, tint = IncomeIndigoPrimary, modifier = Modifier.size(28.dp))
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text("No payday credits yet", style = MaterialTheme.typography.titleLarge, color = RoutineeInkPrimary)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Automatic payday credits and auto-save deductions appear here each month.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RoutineeInkMuted,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(state.incomeLogs, key = { it.id }) { log ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = RoutineeCardWhite,
+                        border = BorderStroke(1.dp, RoutineeCardBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(IncomeIndigoSoft),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.CalendarToday, contentDescription = null, tint = IncomeIndigoPrimary, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(log.incomeName, style = MaterialTheme.typography.titleMedium, color = RoutineeInkPrimary)
+                                Text(
+                                    text = DateUtil.relativeDateLabel(log.payDateEpochDay),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RoutineeInkMuted
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = "+${CurrencyFormatter.format(log.amount, state.currency)}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = RoutineeTeal
+                                )
+                                if (log.autoSavedAmount > 0.0) {
+                                    Text(
+                                        text = "Auto-saved ${CurrencyFormatter.format(log.autoSavedAmount, state.currency)}",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                        color = IncomeIndigoPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (visibleList.isEmpty()) {
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -415,7 +520,8 @@ fun IncomeScreen(
                             )
                             Text(
                                 text = if (income.type == "MONTHLY") {
-                                    "Every ${DateUtil.ordinalDay(income.payDay)} · ${if (income.isActive) "Active" else "Paused"}"
+                                    val autoTag = if (income.autoSavePercent > 0) " · Auto-save ${income.autoSavePercent.toInt()}%" else ""
+                                    "Every ${DateUtil.ordinalDay(income.payDay)} · ${if (income.isActive) "Active" else "Paused"}$autoTag"
                                 } else {
                                     "One-time · ${DateUtil.relativeDateLabel(income.dateEpochDay)}"
                                 },
@@ -438,6 +544,15 @@ fun IncomeScreen(
                                     )
                                 }
                                 IconButton(
+                                    onClick = {
+                                        editingIncome = income
+                                        showAddSheet = true
+                                    },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = "Edit income", tint = RoutineeInkSecondary, modifier = Modifier.size(17.dp))
+                                }
+                                IconButton(
                                     onClick = { onDeleteIncome(income.id) },
                                     modifier = Modifier.size(34.dp)
                                 ) {
@@ -454,10 +569,29 @@ fun IncomeScreen(
     if (showAddSheet) {
         AddIncomeSheet(
             currency = state.currency,
-            initialType = selectedTab,
-            onDismiss = { showAddSheet = false },
-            onSave = { name, type, amount, payDay, startFrom ->
-                onAddIncome(name, type, amount, payDay, startFrom, DateUtil.todayEpochDay())
+            initialType = if (selectedTab == "ONE_TIME") "ONE_TIME" else "MONTHLY",
+            existing = editingIncome,
+            onDismiss = {
+                editingIncome = null
+                showAddSheet = false
+            },
+            onSave = { name, type, amount, payDay, startFrom, autoSavePct ->
+                val target = editingIncome
+                if (target == null) {
+                    onAddIncome(name, type, amount, payDay, startFrom, DateUtil.todayEpochDay(), autoSavePct)
+                } else {
+                    onUpdateIncome(
+                        target.copy(
+                            name = name,
+                            type = type,
+                            amount = amount,
+                            payDay = payDay,
+                            startFrom = startFrom,
+                            autoSavePercent = autoSavePct
+                        )
+                    )
+                }
+                editingIncome = null
                 showAddSheet = false
             }
         )
@@ -519,15 +653,25 @@ private fun IncomeSegmentedTab(
 private fun AddIncomeSheet(
     currency: String,
     initialType: String,
+    existing: IncomeEntity? = null,
     onDismiss: () -> Unit,
-    onSave: (String, String, Double, Int, String) -> Unit
+    onSave: (String, String, Double, Int, String, Double) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var type by remember { mutableStateOf(initialType) }
-    var name by remember { mutableStateOf("Salary") }
-    var amountText by remember { mutableStateOf("") }
-    var payDay by remember { mutableIntStateOf(30) }
-    var startFrom by remember { mutableStateOf("THIS_MONTH") }
+    var type by remember(existing) { mutableStateOf(existing?.type ?: initialType) }
+    var name by remember(existing) { mutableStateOf(existing?.name ?: "Salary") }
+    var amountText by remember(existing) {
+        mutableStateOf(
+            if (existing != null) existing.amount.toLong().toString() else ""
+        )
+    }
+    var payDay by remember(existing) { mutableIntStateOf(existing?.payDay ?: 30) }
+    var startFrom by remember(existing) { mutableStateOf(existing?.startFrom ?: "THIS_MONTH") }
+    var autoSaveText by remember(existing) {
+        mutableStateOf(
+            if (existing != null && existing.autoSavePercent > 0.0) existing.autoSavePercent.toInt().toString() else ""
+        )
+    }
     val presets = listOf(
         "Salary" to Icons.Outlined.WorkOutline,
         "Freelance" to Icons.Outlined.Computer,
@@ -536,6 +680,7 @@ private fun AddIncomeSheet(
     )
 
     val parsedAmt = amountText.toDoubleOrNull() ?: 0.0
+    val parsedAutoSavePct = (autoSaveText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -570,7 +715,7 @@ private fun AddIncomeSheet(
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
-                        Text("Add Income", style = MaterialTheme.typography.headlineSmall, color = RoutineeInkPrimary)
+                        Text(if (existing == null) "Add Income" else "Edit Income", style = MaterialTheme.typography.headlineSmall, color = RoutineeInkPrimary)
                         Text("Monthly or one-time · save a part", style = MaterialTheme.typography.bodySmall, color = RoutineeInkMuted)
                     }
                 }
@@ -838,10 +983,75 @@ private fun AddIncomeSheet(
                         )
                     }
                 }
+
+                // Auto-save every payday section
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFFFAFBFD),
+                    border = BorderStroke(1.dp, RoutineeCardBorder)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Savings, contentDescription = null, tint = RoutineeTeal, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("AUTO-SAVE EVERY PAYDAY", style = MaterialTheme.typography.labelSmall, color = RoutineeInkMuted)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("0" to "Off", "10" to "10%", "20" to "20%", "30" to "30%").forEach { (valStr, lbl) ->
+                                val active = (valStr == "0" && parsedAutoSavePct == 0.0) || (valStr != "0" && autoSaveText == valStr)
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { autoSaveText = if (valStr == "0") "" else valStr },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (active) IncomeIndigoPrimary else RoutineeCardWhite,
+                                    border = if (active) null else BorderStroke(1.dp, RoutineeCardBorder)
+                                ) {
+                                    Text(
+                                        text = lbl,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (active) Color.White else RoutineeInkPrimary,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = autoSaveText,
+                            onValueChange = { str ->
+                                val clean = str.filter { it.isDigit() }
+                                val num = clean.toIntOrNull()
+                                autoSaveText = if (num != null && num > 100) "100" else clean
+                            },
+                            label = { Text("Custom % (0–100)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (parsedAutoSavePct > 0.0 && parsedAmt > 0.0) {
+                            val autoAmt = parsedAmt * parsedAutoSavePct / 100.0
+                            Text(
+                                text = "${CurrencyFormatter.format(autoAmt, currency)} auto-saved to My Savings every payday",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = RoutineeTeal
+                            )
+                        }
+                    }
+                }
             }
 
             Button(
-                onClick = { onSave(name.trim(), type, parsedAmt, payDay, startFrom) },
+                onClick = { onSave(name.trim(), type, parsedAmt, payDay, startFrom, parsedAutoSavePct) },
                 enabled = name.isNotBlank() && parsedAmt > 0.0,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -857,7 +1067,11 @@ private fun AddIncomeSheet(
                 Icon(Icons.Outlined.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (type == "MONTHLY") "Add monthly income" else "Add one-time income",
+                    text = when {
+                        existing != null -> "Update Income"
+                        type == "MONTHLY" -> "Add monthly income"
+                        else -> "Add one-time income"
+                    },
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
             }

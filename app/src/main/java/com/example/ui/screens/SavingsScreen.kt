@@ -32,9 +32,11 @@ import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -47,6 +49,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -67,6 +70,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.SavingsEntity
 import com.example.ui.RoutineeDestination
 import com.example.ui.RoutineeUiState
 import com.example.ui.components.SavingsGrowthLineChart
@@ -78,6 +82,7 @@ import com.example.ui.theme.RoutineeCardWhite
 import com.example.ui.theme.RoutineeFieldBg
 import com.example.ui.theme.RoutineeInkMuted
 import com.example.ui.theme.RoutineeInkPrimary
+import com.example.ui.theme.RoutineeInkSecondary
 import com.example.ui.theme.RoutineeTeal
 import com.example.ui.theme.RoutineeTealBright
 import com.example.ui.theme.RoutineeTealDark
@@ -96,6 +101,7 @@ fun SavingsScreen(
     onBack: () -> Unit,
     onNavigate: (RoutineeDestination) -> Unit,
     onAddSaving: (Double, String, Long, String) -> Unit,
+    onUpdateSaving: (SavingsEntity) -> Unit,
     onDeleteSaving: (Long) -> Unit
 ) {
     var periodOption by remember { mutableStateOf("Last 30 days") }
@@ -103,6 +109,8 @@ fun SavingsScreen(
     var chartRange by remember { mutableStateOf("1M") }
     var listFilter by remember { mutableStateOf("All") }
     var showAddSheet by remember { mutableStateOf(false) }
+    var editingSaving by remember { mutableStateOf<SavingsEntity?>(null) }
+    var infoDialogTopic by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val periodTotal = when (periodOption) {
         "All time" -> state.totalSavingsAllTime
@@ -267,10 +275,18 @@ fun SavingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                infoDialogTopic = "Your Savings" to "All manual deposits, goal transfers (when enabled), and automatic payday savings recorded locally on this device."
+                            }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text("Your Savings", style = MaterialTheme.typography.titleLarge, color = RoutineeInkPrimary)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Icon(Icons.Outlined.Info, contentDescription = null, tint = RoutineeInkMuted, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.Info, contentDescription = "Savings info", tint = RoutineeInkMuted, modifier = Modifier.size(16.dp))
                     }
                     Surface(
                         modifier = Modifier
@@ -299,6 +315,9 @@ fun SavingsScreen(
                         circleBg = Color(0xFFE9EEFD),
                         label = "All-time",
                         value = CurrencyFormatter.format(state.totalSavingsAllTime, state.currency),
+                        onInfoClick = {
+                            infoDialogTopic = "All-time Savings" to "The cumulative total of every manual and auto-saved deposit across your entire local history."
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     SavingsSummaryTile(
@@ -307,6 +326,9 @@ fun SavingsScreen(
                         circleBg = RoutineeAmberSoft,
                         label = "This month",
                         value = CurrencyFormatter.format(state.totalSavingsThisMonth, state.currency),
+                        onInfoClick = {
+                            infoDialogTopic = "This Month's Savings" to "Sum of all deposits dated in ${DateUtil.currentMonthYearLabel()}, used to compute your monthly savings rate."
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -531,7 +553,16 @@ fun SavingsScreen(
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = RoutineeTeal
                         )
-                        IconButton(onClick = { onDeleteSaving(saving.id) }, modifier = Modifier.size(34.dp)) {
+                        IconButton(
+                            onClick = {
+                                editingSaving = saving
+                                showAddSheet = true
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = "Edit saving", tint = RoutineeInkSecondary, modifier = Modifier.size(17.dp))
+                        }
+                        IconButton(onClick = { onDeleteSaving(saving.id) }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete saving", tint = RoutineeInkMuted, modifier = Modifier.size(18.dp))
                         }
                     }
@@ -543,10 +574,33 @@ fun SavingsScreen(
     if (showAddSheet) {
         AddSavingsSheet(
             currency = state.currency,
-            onDismiss = { showAddSheet = false },
-            onSave = { amt, type, note ->
-                onAddSaving(amt, type, DateUtil.todayEpochDay(), note)
+            existing = editingSaving,
+            onDismiss = {
+                editingSaving = null
                 showAddSheet = false
+            },
+            onSave = { amt, type, note ->
+                val target = editingSaving
+                if (target == null) {
+                    onAddSaving(amt, type, DateUtil.todayEpochDay(), note)
+                } else {
+                    onUpdateSaving(target.copy(amount = amt, type = type, note = note))
+                }
+                editingSaving = null
+                showAddSheet = false
+            }
+        )
+    }
+
+    infoDialogTopic?.let { (title, message) ->
+        AlertDialog(
+            onDismissRequest = { infoDialogTopic = null },
+            title = { Text(title) },
+            text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
+            confirmButton = {
+                TextButton(onClick = { infoDialogTopic = null }) {
+                    Text("Got it", color = RoutineeTeal)
+                }
             }
         )
     }
@@ -559,10 +613,13 @@ private fun SavingsSummaryTile(
     circleBg: Color,
     label: String,
     value: String,
+    onInfoClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier,
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onInfoClick),
         shape = RoundedCornerShape(20.dp),
         color = RoutineeCardWhite,
         border = BorderStroke(1.dp, RoutineeCardBorder),
@@ -582,7 +639,7 @@ private fun SavingsSummaryTile(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(label, style = MaterialTheme.typography.bodyMedium, color = RoutineeInkMuted)
                 Spacer(modifier = Modifier.width(4.dp))
-                Icon(Icons.Outlined.Info, contentDescription = null, tint = Color(0xFFB8C2CC), modifier = Modifier.size(13.dp))
+                Icon(Icons.Outlined.Info, contentDescription = "$label info", tint = Color(0xFFB8C2CC), modifier = Modifier.size(13.dp))
             }
             Spacer(modifier = Modifier.height(4.dp))
             Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = RoutineeInkPrimary)
@@ -594,13 +651,16 @@ private fun SavingsSummaryTile(
 @Composable
 private fun AddSavingsSheet(
     currency: String,
+    existing: SavingsEntity? = null,
     onDismiss: () -> Unit,
     onSave: (Double, String, String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var amountText by remember { mutableStateOf("") }
-    var type by remember { mutableStateOf("MANUAL") }
-    var note by remember { mutableStateOf("") }
+    var amountText by remember(existing) {
+        mutableStateOf(if (existing != null) existing.amount.toLong().toString() else "")
+    }
+    var type by remember(existing) { mutableStateOf(existing?.type ?: "MANUAL") }
+    var note by remember(existing) { mutableStateOf(existing?.note ?: "") }
     val amt = amountText.toDoubleOrNull() ?: 0.0
 
     ModalBottomSheet(
@@ -622,7 +682,7 @@ private fun AddSavingsSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Add to Savings", style = MaterialTheme.typography.headlineSmall, color = RoutineeInkPrimary)
+                Text(if (existing == null) "Add to Savings" else "Edit Savings Deposit", style = MaterialTheme.typography.headlineSmall, color = RoutineeInkPrimary)
                 IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "Close") }
             }
 
@@ -678,7 +738,7 @@ private fun AddSavingsSheet(
                 shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = RoutineeTeal)
             ) {
-                Text("Save Deposit", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                Text(if (existing == null) "Save Deposit" else "Update Deposit", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
             }
         }
     }

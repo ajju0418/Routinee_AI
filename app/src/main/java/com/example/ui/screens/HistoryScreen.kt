@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,7 +23,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
@@ -46,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -53,12 +60,16 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.ExpenseEntity
 import com.example.ui.RoutineeUiState
+import com.example.ui.theme.IncomeIndigoPrimary
+import com.example.ui.theme.IncomeIndigoSoft
 import com.example.ui.theme.RoutineeCanvas
 import com.example.ui.theme.RoutineeCardBorder
 import com.example.ui.theme.RoutineeCardWhite
 import com.example.ui.theme.RoutineeDivider
+import com.example.ui.theme.RoutineeFieldBg
 import com.example.ui.theme.RoutineeInkMuted
 import com.example.ui.theme.RoutineeInkPrimary
+import com.example.ui.theme.RoutineeInkSecondary
 import com.example.ui.theme.RoutineeRed
 import com.example.ui.theme.RoutineeTeal
 import com.example.ui.theme.RoutineeTealSoft
@@ -70,25 +81,57 @@ fun HistoryScreen(
     state: RoutineeUiState,
     onOpenDrawer: () -> Unit,
     onAddExpense: () -> Unit,
-    onDeleteExpense: (Long) -> Unit
+    onEditExpense: (ExpenseEntity) -> Unit,
+    onDeleteExpense: (Long) -> Unit,
+    onGenerateCsv: (List<ExpenseEntity>) -> String,
+    onShowMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
+    var selectedPaymentFilter by remember { mutableStateOf("All") }
+    var showAllMonths by remember { mutableStateOf(true) }
+    var filterYM by remember { mutableStateOf(DateUtil.currentYearMonth()) }
     var inspectingExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
+    var pendingCsv by remember { mutableStateOf<String?>(null) }
+
+    val createCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val csv = pendingCsv
+        pendingCsv = null
+        if (uri != null && csv != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(csv.toByteArray(Charsets.UTF_8))
+                }
+            }.fold(
+                onSuccess = { onShowMessage("CSV exported successfully") },
+                onFailure = { onShowMessage("Failed to save CSV file") }
+            )
+        }
+    }
 
     val availableCategories = remember(state.expenses) {
         listOf("All") + state.expenses.map { it.categoryName }.distinct().sorted()
     }
+    val availableMethods = remember(state.expenses) {
+        val used = state.expenses.mapNotNull { it.paymentMethod.ifBlank { null } }.distinct().sorted()
+        listOf("All") + used
+    }
 
-    val filtered = remember(state.expenses, searchQuery, selectedCategory) {
+    val filtered = remember(state.expenses, searchQuery, selectedCategory, selectedPaymentFilter, showAllMonths, filterYM) {
         state.expenses.filter { e ->
+            val matchMonth = showAllMonths || DateUtil.yearMonthOf(e.dateEpochDay) == filterYM
             val matchCat = selectedCategory == "All" || e.categoryName == selectedCategory
+            val matchPay = selectedPaymentFilter == "All" || e.paymentMethod.equals(selectedPaymentFilter, ignoreCase = true)
             val q = searchQuery.trim().lowercase()
             val matchQuery = q.isEmpty() ||
                 e.categoryName.lowercase().contains(q) ||
                 e.note.lowercase().contains(q) ||
-                e.paymentMethod.lowercase().contains(q)
-            matchCat && matchQuery
+                e.paymentMethod.lowercase().contains(q) ||
+                e.accountName.lowercase().contains(q)
+            matchMonth && matchCat && matchPay && matchQuery
         }
     }
 
@@ -103,7 +146,7 @@ fun HistoryScreen(
             .background(RoutineeCanvas)
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Row(
@@ -125,16 +168,95 @@ fun HistoryScreen(
                         Text("History", style = MaterialTheme.typography.headlineMedium, color = RoutineeInkPrimary)
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = RoutineeTealSoft
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (filtered.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    pendingCsv = onGenerateCsv(filtered)
+                                    createCsvLauncher.launch("pockee_expenses.csv")
+                                }
+                                .testTag("history_export_csv"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = IncomeIndigoSoft
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.FileDownload, contentDescription = "Export CSV", tint = IncomeIndigoPrimary, modifier = Modifier.size(19.dp))
+                            }
+                        }
+                    }
+                    Surface(shape = RoundedCornerShape(14.dp), color = RoutineeTealSoft) {
+                        Text(
+                            text = CurrencyFormatter.format(filteredTotal, state.currency),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = RoutineeTeal,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Month Switcher + All Time Toggle
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = RoutineeCardWhite,
+                border = BorderStroke(1.dp, RoutineeCardBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = CurrencyFormatter.format(filteredTotal, state.currency),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = RoutineeTeal,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                showAllMonths = false
+                                filterYM = DateUtil.shiftYearMonth(filterYM.first, filterYM.second, -1)
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Outlined.ChevronLeft, contentDescription = "Previous month", tint = RoutineeInkPrimary)
+                        }
+                        Text(
+                            text = if (showAllMonths) "All months" else DateUtil.monthYearLabel(filterYM.first, filterYM.second),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = RoutineeInkPrimary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showAllMonths = false }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                        IconButton(
+                            onClick = {
+                                showAllMonths = false
+                                filterYM = DateUtil.shiftYearMonth(filterYM.first, filterYM.second, 1)
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Outlined.ChevronRight, contentDescription = "Next month", tint = RoutineeInkPrimary)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { showAllMonths = !showAllMonths },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (showAllMonths) RoutineeTeal else RoutineeFieldBg
+                    ) {
+                        Text(
+                            text = "All time",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (showAllMonths) Color.White else RoutineeInkSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
         }
@@ -144,7 +266,7 @@ fun HistoryScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search notes, category or UPI...") },
+                placeholder = { Text("Search notes, category, account or UPI...") },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = RoutineeInkMuted) },
                 singleLine = true,
                 shape = RoundedCornerShape(18.dp),
@@ -184,6 +306,37 @@ fun HistoryScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (active) Color.White else RoutineeInkPrimary,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Payment Method Filter Chips
+        if (availableMethods.size > 1) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    availableMethods.forEach { method ->
+                        val active = selectedPaymentFilter == method
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { selectedPaymentFilter = method },
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (active) IncomeIndigoPrimary else RoutineeCardWhite,
+                            border = BorderStroke(1.dp, if (active) IncomeIndigoPrimary else RoutineeCardBorder)
+                        ) {
+                            Text(
+                                text = if (method == "All") "All methods" else method,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) Color.White else RoutineeInkSecondary,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
                             )
                         }
                     }
@@ -299,13 +452,28 @@ fun HistoryScreen(
                         color = RoutineeInkPrimary
                     )
                     Text("Date: ${DateUtil.relativeDateLabel(expense.dateEpochDay)}")
-                    if (expense.paymentMethod.isNotBlank()) Text("Paid by: ${expense.paymentMethod}")
+                    if (expense.paymentMethod.isNotBlank()) {
+                        val methodText = if (expense.accountName.isNotBlank()) "${expense.paymentMethod} · ${expense.accountName}" else expense.paymentMethod
+                        Text("Paid by: $methodText")
+                    } else if (expense.accountName.isNotBlank()) {
+                        Text("Account: ${expense.accountName}")
+                    }
                     if (expense.note.isNotBlank()) Text("Note: ${expense.note}")
                 }
             },
             confirmButton = {
-                TextButton(onClick = { inspectingExpense = null }) {
-                    Text("Close", color = RoutineeTeal)
+                Row {
+                    TextButton(onClick = {
+                        onEditExpense(expense)
+                        inspectingExpense = null
+                    }) {
+                        Icon(Icons.Outlined.Edit, contentDescription = null, tint = RoutineeTeal, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Edit", color = RoutineeTeal)
+                    }
+                    TextButton(onClick = { inspectingExpense = null }) {
+                        Text("Close", color = RoutineeInkSecondary)
+                    }
                 }
             },
             dismissButton = {

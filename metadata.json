@@ -1,6 +1,6 @@
 {
-  "name": "Routinee",
-  "description": "100% offline personal finance tracker and life organizer with expenses, budgets, incomes, savings, lent & borrowed ledger, dark-mode analytics, tasks, daily habits, and JSON backup.",
+  "name": "pockee",
+  "description": "100% offline personal finance tracker and life organizer with expenses, bank accounts, budgets, payday auto-save incomes, savings, goals, lent & borrowed ledger, analytics, tasks, daily habits calendar, CSV export, and JSON backup.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

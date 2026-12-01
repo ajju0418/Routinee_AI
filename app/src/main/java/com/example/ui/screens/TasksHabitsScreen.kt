@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -26,10 +25,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -38,18 +40,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -66,6 +67,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.GoalEntity
+import com.example.data.local.HabitEntity
 import com.example.data.local.TaskEntity
 import com.example.ui.HabitWithStats
 import com.example.ui.RoutineeUiState
@@ -77,31 +80,61 @@ import com.example.ui.theme.RoutineeCanvas
 import com.example.ui.theme.RoutineeCardBorder
 import com.example.ui.theme.RoutineeCardWhite
 import com.example.ui.theme.RoutineeCoralPink
+import com.example.ui.theme.RoutineeFieldBg
 import com.example.ui.theme.RoutineeGreen
 import com.example.ui.theme.RoutineeInkMuted
 import com.example.ui.theme.RoutineeInkPrimary
+import com.example.ui.theme.RoutineeInkSecondary
 import com.example.ui.theme.RoutineeMintBright
+import com.example.ui.theme.RoutineeRed
 import com.example.ui.theme.RoutineeTeal
 import com.example.ui.theme.RoutineeTealDark
 import com.example.ui.theme.RoutineeTealSoft
 import com.example.ui.theme.TaskPurpleEnd
 import com.example.ui.theme.TaskPurpleStart
+import com.example.util.CurrencyFormatter
 import com.example.util.DateUtil
+import kotlin.math.roundToInt
 
 @Composable
 fun TasksHabitsScreen(
     state: RoutineeUiState,
-    onAddTask: (String, String) -> Unit,
+    initialTab: String = "TASKS",
+    onAddTask: (String, String, String, Long?, String) -> Unit,
+    onUpdateTask: (TaskEntity) -> Unit,
     onToggleTask: (TaskEntity) -> Unit,
     onDeleteTask: (Long) -> Unit,
-    onAddHabit: (String, String, Long) -> Unit,
+    onAddHabit: (String, String, Long, String) -> Unit,
+    onAddHabitsBulk: (List<HabitEntity>) -> Unit,
+    onUpdateHabit: (HabitEntity) -> Unit,
     onToggleHabitToday: (Long) -> Unit,
-    onDeleteHabit: (Long) -> Unit
+    onToggleHabitOnDate: (Long, Long) -> Unit,
+    onDeleteHabit: (Long) -> Unit,
+    onAddGoal: (String, Double, Long?, String, Long) -> Unit,
+    onUpdateGoal: (GoalEntity) -> Unit,
+    onContributeGoal: (GoalEntity, Double, Long, String, Boolean) -> Unit,
+    onToggleGoalCompleted: (GoalEntity) -> Unit,
+    onDeleteGoal: (Long) -> Unit
 ) {
-    var activeTab by remember { mutableStateOf("TASKS") } // TASKS | HABITS
+    var activeTab by remember { mutableStateOf(initialTab) } // TASKS | HABITS | GOALS
+    LaunchedEffect(initialTab) {
+        activeTab = initialTab
+    }
+
     var taskFilter by remember { mutableStateOf("All") } // All | Active | Closed
-    var showAddTaskSheet by remember { mutableStateOf(false) }
-    var showAddHabitSheet by remember { mutableStateOf(false) }
+    var habitCategoryFilter by remember { mutableStateOf("All") }
+
+    var showTaskSheet by remember { mutableStateOf(false) }
+    var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
+
+    var showHabitSheet by remember { mutableStateOf(false) }
+    var editingHabit by remember { mutableStateOf<HabitEntity?>(null) }
+    var showAutoAddHabits by remember { mutableStateOf(false) }
+    var calendarHabitId by remember { mutableStateOf<Long?>(null) }
+
+    var showGoalSheet by remember { mutableStateOf(false) }
+    var editingGoal by remember { mutableStateOf<GoalEntity?>(null) }
+    var contributingGoal by remember { mutableStateOf<GoalEntity?>(null) }
 
     val totalTasks = state.tasks.size
     val doneTasks = state.tasks.count { it.isCompleted }
@@ -113,12 +146,23 @@ fun TasksHabitsScreen(
     val bestHabitStreak = state.habitsWithStats.maxOfOrNull { it.bestStreak } ?: 0
     val habitPct = if (totalHabits == 0) 0f else (doneHabitsToday * 100f / totalHabits)
 
+    val totalGoals = state.goals.size
+    val achievedGoals = state.goals.count { it.isCompleted }
+    val totalGoalSaved = state.goals.sumOf { it.savedAmount }
+    val totalGoalTarget = state.goals.sumOf { it.targetAmount }
+    val goalPct = if (totalGoalTarget <= 0.0) 0f else ((totalGoalSaved / totalGoalTarget) * 100.0).toFloat().coerceIn(0f, 100f)
+
     val filteredTasks = remember(state.tasks, taskFilter) {
         when (taskFilter) {
             "Active" -> state.tasks.filter { !it.isCompleted }
             "Closed" -> state.tasks.filter { it.isCompleted }
             else -> state.tasks
         }
+    }
+
+    val filteredHabits = remember(state.habitsWithStats, habitCategoryFilter) {
+        if (habitCategoryFilter == "All") state.habitsWithStats
+        else state.habitsWithStats.filter { it.habit.category.equals(habitCategoryFilter, ignoreCase = true) }
     }
 
     LazyColumn(
@@ -129,7 +173,7 @@ fun TasksHabitsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // Royal Purple Gradient Hero Card directly at top (Screenshot 9)
+        // Royal Purple Gradient Hero Card with 3 segments: Tasks | Habits | Goals
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -158,33 +202,67 @@ fun TasksHabitsScreen(
                                     .background(RoutineeBlue)
                             )
                             Text(
-                                text = if (activeTab == "TASKS") "TASK TRACKER" else "DAILY HABITS",
+                                text = when (activeTab) {
+                                    "HABITS" -> "DAILY HABITS"
+                                    "GOALS" -> "PERSONAL GOALS"
+                                    else -> "TASK TRACKER"
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
                                 color = Color.White.copy(alpha = 0.78f)
                             )
                         }
 
-                        // Rounded-square hot-pink + button (Screenshot 9)
-                        Surface(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    if (activeTab == "TASKS") showAddTaskSheet = true else showAddHabitSheet = true
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (activeTab == "HABITS") {
+                                Surface(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { showAutoAddHabits = true }
+                                        .testTag("habits_auto_add_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Outlined.AutoAwesome, contentDescription = "Preset habits", tint = Color.White, modifier = Modifier.size(20.dp))
+                                    }
                                 }
-                                .testTag("tasks_habits_add_fab"),
-                            shape = RoundedCornerShape(14.dp),
-                            color = RoutineeCoralPink,
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
-                            shadowElevation = 4.dp
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Add,
-                                    contentDescription = if (activeTab == "TASKS") "Add task" else "Add habit",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        when (activeTab) {
+                                            "HABITS" -> {
+                                                editingHabit = null
+                                                showHabitSheet = true
+                                            }
+                                            "GOALS" -> {
+                                                editingGoal = null
+                                                showGoalSheet = true
+                                            }
+                                            else -> {
+                                                editingTask = null
+                                                showTaskSheet = true
+                                            }
+                                        }
+                                    }
+                                    .testTag("tasks_habits_add_fab"),
+                                shape = RoundedCornerShape(14.dp),
+                                color = RoutineeCoralPink,
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                shadowElevation = 4.dp
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Add,
+                                        contentDescription = "Add",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -195,13 +273,21 @@ fun TasksHabitsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TaskProgressRing(
-                            percent = if (activeTab == "TASKS") taskPct else habitPct,
+                            percent = when (activeTab) {
+                                "HABITS" -> habitPct
+                                "GOALS" -> goalPct
+                                else -> taskPct
+                            },
                             size = 92.dp
                         )
                         Spacer(modifier = Modifier.width(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (activeTab == "TASKS") "Tasks" else "Habits",
+                                text = when (activeTab) {
+                                    "HABITS" -> "Habits"
+                                    "GOALS" -> "Goals"
+                                    else -> "Tasks"
+                                },
                                 style = MaterialTheme.typography.headlineMedium.copy(
                                     fontSize = 22.sp,
                                     fontWeight = FontWeight.Bold
@@ -210,13 +296,16 @@ fun TasksHabitsScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = if (activeTab == "TASKS") "completed this session" else "checked in today",
+                                text = when (activeTab) {
+                                    "HABITS" -> "checked in today"
+                                    "GOALS" -> "towards targets"
+                                    else -> "completed this session"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.75f)
                             )
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            // Translucent inner 3-col metrics box with vertical dividers (Screenshot 9)
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(14.dp),
@@ -228,18 +317,28 @@ fun TasksHabitsScreen(
                                         .padding(vertical = 10.dp, horizontal = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (activeTab == "TASKS") {
-                                        HeaderStatItem(totalTasks.toString(), "Total", Color.White, Modifier.weight(1f))
-                                        VerticalStatDivider()
-                                        HeaderStatItem(activeTasks.toString(), "Active", RoutineeBlue, Modifier.weight(1f))
-                                        VerticalStatDivider()
-                                        HeaderStatItem(doneTasks.toString(), "Done", RoutineeMintBright, Modifier.weight(1f))
-                                    } else {
-                                        HeaderStatItem(totalHabits.toString(), "Habits", Color.White, Modifier.weight(1f))
-                                        VerticalStatDivider()
-                                        HeaderStatItem("$doneHabitsToday/$totalHabits", "Today", RoutineeBlue, Modifier.weight(1f))
-                                        VerticalStatDivider()
-                                        HeaderStatItem("${bestHabitStreak}d", "Best", RoutineeMintBright, Modifier.weight(1f))
+                                    when (activeTab) {
+                                        "HABITS" -> {
+                                            HeaderStatItem(totalHabits.toString(), "Habits", Color.White, Modifier.weight(1f))
+                                            VerticalStatDivider()
+                                            HeaderStatItem("$doneHabitsToday/$totalHabits", "Today", RoutineeBlue, Modifier.weight(1f))
+                                            VerticalStatDivider()
+                                            HeaderStatItem("${bestHabitStreak}d", "Best", RoutineeMintBright, Modifier.weight(1f))
+                                        }
+                                        "GOALS" -> {
+                                            HeaderStatItem(totalGoals.toString(), "Goals", Color.White, Modifier.weight(1f))
+                                            VerticalStatDivider()
+                                            HeaderStatItem(achievedGoals.toString(), "Done", RoutineeMintBright, Modifier.weight(1f))
+                                            VerticalStatDivider()
+                                            HeaderStatItem("${goalPct.roundToInt()}%", "Funded", RoutineeBlue, Modifier.weight(1f))
+                                        }
+                                        else -> {
+                                            HeaderStatItem(totalTasks.toString(), "Total", Color.White, Modifier.weight(1f))
+                                            VerticalStatDivider()
+                                            HeaderStatItem(activeTasks.toString(), "Active", RoutineeBlue, Modifier.weight(1f))
+                                            VerticalStatDivider()
+                                            HeaderStatItem(doneTasks.toString(), "Done", RoutineeMintBright, Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
@@ -247,7 +346,6 @@ fun TasksHabitsScreen(
                     }
 
                     Spacer(modifier = Modifier.height(18.dp))
-                    // Translucent Segmented Tab Tray matching Screenshot 9
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -272,136 +370,440 @@ fun TasksHabitsScreen(
                             onClick = { activeTab = "HABITS" },
                             modifier = Modifier.weight(1f)
                         )
+                        HeroSegmentTab(
+                            label = "Goals",
+                            icon = Icons.Outlined.Flag,
+                            selected = activeTab == "GOALS",
+                            tag = "tab_goals",
+                            onClick = { activeTab = "GOALS" },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
         }
 
-        if (activeTab == "TASKS") {
-            // Task Filter Pills matching Screenshot 9
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TaskFilterChip(
-                        label = "All",
-                        count = totalTasks,
-                        icon = Icons.Outlined.GridView,
-                        active = taskFilter == "All",
-                        onClick = { taskFilter = "All" }
-                    )
-                    TaskFilterChip(
-                        label = "Active",
-                        count = activeTasks,
-                        icon = Icons.Outlined.RadioButtonUnchecked,
-                        active = taskFilter == "Active",
-                        onClick = { taskFilter = "Active" }
-                    )
-                    TaskFilterChip(
-                        label = "Closed",
-                        count = doneTasks,
-                        icon = Icons.Outlined.CheckCircle,
-                        active = taskFilter == "Closed",
-                        onClick = { taskFilter = "Closed" }
-                    )
-                }
-            }
-
-            if (filteredTasks.isEmpty()) {
+        when (activeTab) {
+            "TASKS" -> {
                 item {
-                    DashedOpenEmptyState(
-                        title = if (state.tasks.isEmpty()) "No tasks yet" else "No $taskFilter tasks",
-                        subtitle = "Tap + to create your first task",
-                        onAction = { showAddTaskSheet = true }
-                    )
-                }
-            } else {
-                items(filteredTasks, key = { it.id }) { task ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        color = RoutineeCardWhite,
-                        border = BorderStroke(1.dp, RoutineeCardBorder),
-                        shadowElevation = 1.dp
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onToggleTask(task) }
-                                .padding(horizontal = 10.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = task.isCompleted,
-                                onCheckedChange = { onToggleTask(task) },
-                                colors = CheckboxDefaults.colors(checkedColor = RoutineeGreen)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = task.title,
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
-                                    ),
-                                    color = if (task.isCompleted) RoutineeInkMuted else RoutineeInkPrimary
-                                )
-                                if (task.description.isNotBlank()) {
-                                    Text(
-                                        text = task.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = RoutineeInkMuted
-                                    )
-                                }
+                        TaskFilterChip("All", totalTasks, Icons.Outlined.GridView, taskFilter == "All") { taskFilter = "All" }
+                        TaskFilterChip("Active", activeTasks, Icons.Outlined.RadioButtonUnchecked, taskFilter == "Active") { taskFilter = "Active" }
+                        TaskFilterChip("Closed", doneTasks, Icons.Outlined.CheckCircle, taskFilter == "Closed") { taskFilter = "Closed" }
+                    }
+                }
+
+                if (filteredTasks.isEmpty()) {
+                    item {
+                        DashedOpenEmptyState(
+                            title = if (state.tasks.isEmpty()) "No tasks yet" else "No $taskFilter tasks",
+                            subtitle = "Tap + to create your first task",
+                            onAction = {
+                                editingTask = null
+                                showTaskSheet = true
                             }
-                            IconButton(onClick = { onDeleteTask(task.id) }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete task", tint = RoutineeInkMuted, modifier = Modifier.size(18.dp))
+                        )
+                    }
+                } else {
+                    items(filteredTasks, key = { it.id }) { task ->
+                        val priorityColor = when (task.priority) {
+                            "High" -> RoutineeRed
+                            "Low" -> RoutineeTeal
+                            else -> RoutineeAmber
+                        }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = RoutineeCardWhite,
+                            border = BorderStroke(1.dp, RoutineeCardBorder),
+                            shadowElevation = 1.dp
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleTask(task) }
+                                    .padding(horizontal = 10.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = task.isCompleted,
+                                    onCheckedChange = { onToggleTask(task) },
+                                    colors = CheckboxDefaults.colors(checkedColor = RoutineeGreen)
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = task.title,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                                        ),
+                                        color = if (task.isCompleted) RoutineeInkMuted else RoutineeInkPrimary
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Surface(shape = RoundedCornerShape(8.dp), color = priorityColor.copy(alpha = 0.12f)) {
+                                            Text(
+                                                text = task.priority,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                color = priorityColor,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        if (task.category.isNotBlank()) {
+                                            Surface(shape = RoundedCornerShape(8.dp), color = RoutineeFieldBg) {
+                                                Text(
+                                                    text = task.category,
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                                    color = RoutineeInkSecondary,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        if (task.dueDateEpochDay != null) {
+                                            Text(
+                                                text = "Due ${DateUtil.relativeDateLabel(task.dueDateEpochDay)}",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                                color = RoutineeInkMuted
+                                            )
+                                        }
+                                    }
+                                    if (task.description.isNotBlank()) {
+                                        Text(task.description, style = MaterialTheme.typography.bodySmall, color = RoutineeInkMuted)
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        editingTask = task
+                                        showTaskSheet = true
+                                    },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = "Edit task", tint = RoutineeInkSecondary, modifier = Modifier.size(17.dp))
+                                }
+                                IconButton(onClick = { onDeleteTask(task.id) }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete task", tint = RoutineeInkMuted, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
                 }
             }
-        } else {
-            // HABITS TAB
-            if (state.habitsWithStats.isEmpty()) {
+
+            "HABITS" -> {
                 item {
-                    DashedOpenEmptyState(
-                        title = "No habits yet",
-                        subtitle = "Tap + to build a daily habit and track streaks",
-                        onAction = { showAddHabitSheet = true }
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        (listOf("All") + HABIT_CATEGORIES).forEach { cat ->
+                            val active = habitCategoryFilter == cat
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { habitCategoryFilter = cat },
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (active) RoutineeTealDark else RoutineeCardWhite,
+                                border = if (active) null else BorderStroke(1.dp, RoutineeCardBorder)
+                            ) {
+                                Text(
+                                    text = cat,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) Color.White else RoutineeInkPrimary,
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
                 }
-            } else {
-                items(state.habitsWithStats, key = { it.habit.id }) { item ->
-                    HabitTrackerCard(
-                        item = item,
-                        onToggleToday = { onToggleHabitToday(item.habit.id) },
-                        onDelete = { onDeleteHabit(item.habit.id) }
-                    )
+
+                if (filteredHabits.isEmpty()) {
+                    item {
+                        DashedOpenEmptyState(
+                            title = if (state.habitsWithStats.isEmpty()) "No habits yet" else "No $habitCategoryFilter habits",
+                            subtitle = "Tap + to build a habit or ✨ for quick presets",
+                            onAction = {
+                                editingHabit = null
+                                showHabitSheet = true
+                            }
+                        )
+                    }
+                } else {
+                    items(filteredHabits, key = { it.habit.id }) { item ->
+                        HabitTrackerCard(
+                            item = item,
+                            onOpenCalendar = { calendarHabitId = item.habit.id },
+                            onToggleToday = { onToggleHabitToday(item.habit.id) },
+                            onEdit = {
+                                editingHabit = item.habit
+                                showHabitSheet = true
+                            },
+                            onDelete = { onDeleteHabit(item.habit.id) }
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                // GOALS TAB
+                if (state.goals.isEmpty()) {
+                    item {
+                        DashedOpenEmptyState(
+                            title = "No goals yet",
+                            subtitle = "Tap + to set a savings goal and track every contribution",
+                            onAction = {
+                                editingGoal = null
+                                showGoalSheet = true
+                            }
+                        )
+                    }
+                } else {
+                    items(state.goals, key = { it.id }) { goal ->
+                        GoalTrackerCard(
+                            goal = goal,
+                            currency = state.currency,
+                            contributionsCount = state.goalContributions.count { it.goalId == goal.id },
+                            onContributeClick = { contributingGoal = goal },
+                            onToggleComplete = { onToggleGoalCompleted(goal) },
+                            onEdit = {
+                                editingGoal = goal
+                                showGoalSheet = true
+                            },
+                            onDelete = { onDeleteGoal(goal.id) }
+                        )
+                    }
                 }
             }
         }
     }
 
-    if (showAddTaskSheet) {
-        AddTaskSheet(
-            onDismiss = { showAddTaskSheet = false },
-            onSave = { title, desc ->
-                onAddTask(title, desc)
-                showAddTaskSheet = false
+    if (showTaskSheet) {
+        AddOrEditTaskSheet(
+            existing = editingTask,
+            onDismiss = { showTaskSheet = false },
+            onSave = { title, desc, priority, dueDate, cat ->
+                val target = editingTask
+                if (target == null) {
+                    onAddTask(title, desc, priority, dueDate, cat)
+                } else {
+                    onUpdateTask(
+                        target.copy(
+                            title = title,
+                            description = desc,
+                            priority = priority,
+                            dueDateEpochDay = dueDate,
+                            category = cat
+                        )
+                    )
+                }
+                showTaskSheet = false
             }
         )
     }
 
-    if (showAddHabitSheet) {
-        AddHabitSheet(
-            onDismiss = { showAddHabitSheet = false },
-            onSave = { title, emoji, accent ->
-                onAddHabit(title, emoji, accent)
-                showAddHabitSheet = false
+    if (showHabitSheet) {
+        AddOrEditHabitSheet(
+            existing = editingHabit,
+            onDismiss = { showHabitSheet = false },
+            onSave = { title, emoji, accent, cat ->
+                val target = editingHabit
+                if (target == null) {
+                    onAddHabit(title, emoji, accent, cat)
+                } else {
+                    onUpdateHabit(target.copy(title = title, emoji = emoji, accentHex = accent, category = cat))
+                }
+                showHabitSheet = false
             }
         )
+    }
+
+    if (showAutoAddHabits) {
+        AutoAddHabitsSheet(
+            existingTitles = state.habitsWithStats.map { it.habit.title }.toSet(),
+            onDismiss = { showAutoAddHabits = false },
+            onAddBulk = onAddHabitsBulk
+        )
+    }
+
+    calendarHabitId?.let { hid ->
+        val habitStats = state.habitsWithStats.firstOrNull { it.habit.id == hid }
+        if (habitStats != null) {
+            HabitCalendarModal(
+                item = habitStats,
+                loggedDays = state.habitLogsByHabitId[hid].orEmpty(),
+                onToggleDate = { epochDay -> onToggleHabitOnDate(hid, epochDay) },
+                onDismiss = { calendarHabitId = null }
+            )
+        }
+    }
+
+    if (showGoalSheet) {
+        AddOrEditGoalSheet(
+            currency = state.currency,
+            existing = editingGoal,
+            onDismiss = { showGoalSheet = false },
+            onSave = { title, targetAmt, targetDate, emoji, accent ->
+                val target = editingGoal
+                if (target == null) {
+                    onAddGoal(title, targetAmt, targetDate, emoji, accent)
+                } else {
+                    onUpdateGoal(
+                        target.copy(
+                            title = title,
+                            targetAmount = targetAmt,
+                            targetDateEpochDay = targetDate,
+                            emoji = emoji,
+                            accentHex = accent,
+                            isCompleted = target.isCompleted || target.savedAmount >= targetAmt - 0.005
+                        )
+                    )
+                }
+                showGoalSheet = false
+            }
+        )
+    }
+
+    contributingGoal?.let { goal ->
+        ContributeGoalSheet(
+            goal = goal,
+            currency = state.currency,
+            onDismiss = { contributingGoal = null },
+            onContribute = { amt, day, note, alsoSavings ->
+                onContributeGoal(goal, amt, day, note, alsoSavings)
+                contributingGoal = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun GoalTrackerCard(
+    goal: GoalEntity,
+    currency: String,
+    contributionsCount: Int,
+    onContributeClick: () -> Unit,
+    onToggleComplete: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val accent = Color(goal.accentHex)
+    val ratio = if (goal.targetAmount > 0.0) (goal.savedAmount / goal.targetAmount).toFloat().coerceIn(0f, 1f) else 0f
+    val pct = (ratio * 100f).roundToInt()
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = RoutineeCardWhite,
+        border = BorderStroke(1.dp, if (goal.isCompleted) RoutineeGreen.copy(alpha = 0.4f) else RoutineeCardBorder),
+        shadowElevation = 2.dp
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(goal.emoji, fontSize = 22.sp)
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(goal.title, style = MaterialTheme.typography.titleMedium, color = RoutineeInkPrimary)
+                        if (goal.isCompleted) {
+                            Surface(shape = RoundedCornerShape(8.dp), color = RoutineeGreen.copy(alpha = 0.14f)) {
+                                Text(
+                                    "Achieved",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = RoutineeGreen,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    val meta = buildString {
+                        append("$contributionsCount deposit(s)")
+                        if (goal.targetDateEpochDay != null) {
+                            append(" · By ${DateUtil.shortDayMonth(goal.targetDateEpochDay)}")
+                        }
+                    }
+                    Text(meta, style = MaterialTheme.typography.bodySmall, color = RoutineeInkMuted)
+                }
+                Text(
+                    text = "$pct%",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = accent
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "${CurrencyFormatter.format(goal.savedAmount, currency)} saved",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = RoutineeInkPrimary
+                    )
+                    Text(
+                        "Target ${CurrencyFormatter.format(goal.targetAmount, currency)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RoutineeInkMuted
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { ratio },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(CircleShape),
+                    color = if (goal.isCompleted) RoutineeGreen else accent,
+                    trackColor = Color(0xFFEDF1EF),
+                    strokeCap = StrokeCap.Round
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onContributeClick,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Add Money", style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = onToggleComplete,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(if (goal.isCompleted) "Reopen" else "Complete", style = MaterialTheme.typography.labelMedium)
+                }
+                IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Outlined.Edit, contentDescription = "Edit goal", tint = RoutineeInkSecondary, modifier = Modifier.size(17.dp))
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete goal", tint = RoutineeInkMuted, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
     }
 }
 
@@ -426,16 +828,8 @@ private fun HeaderStatItem(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = valueColor
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-            color = Color.White.copy(alpha = 0.72f)
-        )
+        Text(value, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = valueColor)
+        Text(label, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = Color.White.copy(alpha = 0.72f))
     }
 }
 
@@ -465,12 +859,13 @@ private fun HeroSegmentTab(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (selected) Color.White else Color.White.copy(alpha = 0.75f),
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier.size(16.dp)
             )
-            Spacer(modifier = Modifier.width(7.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 ),
                 color = if (selected) Color.White else Color.White.copy(alpha = 0.78f)
@@ -585,14 +980,20 @@ private fun DashedOpenEmptyState(
 @Composable
 private fun HabitTrackerCard(
     item: HabitWithStats,
+    onOpenCalendar: () -> Unit,
     onToggleToday: () -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     val accent = Color(item.habit.accentHex)
     val today = DateUtil.todayEpochDay()
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenCalendar)
+            .testTag("habit_card_${item.habit.id}"),
         shape = RoundedCornerShape(20.dp),
         color = RoutineeCardWhite,
         border = BorderStroke(1.dp, if (item.completedToday) accent.copy(alpha = 0.45f) else RoutineeCardBorder),
@@ -614,27 +1015,25 @@ private fun HabitTrackerCard(
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.habit.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = RoutineeInkPrimary
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(item.habit.title, style = MaterialTheme.typography.titleMedium, color = RoutineeInkPrimary)
+                        Surface(shape = RoundedCornerShape(8.dp), color = RoutineeFieldBg) {
+                            Text(
+                                text = item.habit.category,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                color = RoutineeInkSecondary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = RoutineeAmberSoft
-                        ) {
+                        Surface(shape = RoundedCornerShape(10.dp), color = RoutineeAmberSoft) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.LocalFireDepartment,
-                                    contentDescription = null,
-                                    tint = RoutineeAmber,
-                                    modifier = Modifier.size(13.dp)
-                                )
+                                Icon(Icons.Outlined.LocalFireDepartment, contentDescription = null, tint = RoutineeAmber, modifier = Modifier.size(13.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = "${item.currentStreak}d streak",
@@ -698,176 +1097,17 @@ private fun HabitTrackerCard(
                         }
                     }
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete habit", tint = RoutineeInkMuted, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AddTaskSheet(
-    onDismiss: () -> Unit,
-    onSave: (String, String) -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var title by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = RoutineeCardWhite,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("New Task", style = MaterialTheme.typography.headlineSmall, color = RoutineeInkPrimary)
-                IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "Close") }
-            }
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Task title") },
-                placeholder = { Text("e.g. Pay electricity bill") },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("task_title_input")
-            )
-            OutlinedTextField(
-                value = description,
-                onValueChange = { description = it },
-                label = { Text("Description (optional)") },
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Button(
-                onClick = { onSave(title.trim(), description.trim()) },
-                enabled = title.isNotBlank(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("task_save_button"),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = TaskPurpleStart)
-            ) {
-                Text("Create Task", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AddHabitSheet(
-    onDismiss: () -> Unit,
-    onSave: (String, String, Long) -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var title by remember { mutableStateOf("") }
-    val emojis = listOf("🔥", "💧", "🏃", "📖", "🧘", "💰", "🥗", "🛌", "✍️", "🎯")
-    val colors = listOf(0xFF0D7C66L, 0xFF6C3FC5L, 0xFFF5A623L, 0xFFEC4899L, 0xFF38BDF8L)
-    var chosenEmoji by remember { mutableStateOf(emojis.first()) }
-    var chosenColor by remember { mutableLongStateOf(colors.first()) }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = RoutineeCardWhite,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("New Daily Habit", style = MaterialTheme.typography.headlineSmall, color = RoutineeInkPrimary)
-                IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "Close") }
-            }
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Habit name") },
-                placeholder = { Text("e.g. No impulse spending, Walk 8k steps") },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("habit_title_input")
-            )
-            Text("ICON", style = MaterialTheme.typography.labelSmall, color = RoutineeInkMuted)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                emojis.forEach { emoji ->
-                    Surface(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { chosenEmoji = emoji },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (chosenEmoji == emoji) RoutineeTealSoft else Color(0xFFF3F4F6),
-                        border = if (chosenEmoji == emoji) BorderStroke(1.5.dp, RoutineeTeal) else null
-                    ) {
-                        Box(contentAlignment = Alignment.Center) { Text(emoji, fontSize = 20.sp) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onOpenCalendar, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Outlined.CalendarMonth, contentDescription = "Habit calendar", tint = RoutineeTeal, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Outlined.Edit, contentDescription = "Edit habit", tint = RoutineeInkSecondary, modifier = Modifier.size(17.dp))
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete habit", tint = RoutineeInkMuted, modifier = Modifier.size(18.dp))
                     }
                 }
-            }
-            Text("COLOR", style = MaterialTheme.typography.labelSmall, color = RoutineeInkMuted)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                colors.forEach { hex ->
-                    val c = Color(hex)
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(c)
-                            .clickable { chosenColor = hex },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (chosenColor == hex) {
-                            Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-            Button(
-                onClick = { onSave(title.trim(), chosenEmoji, chosenColor) },
-                enabled = title.isNotBlank(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("habit_save_button"),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(chosenColor))
-            ) {
-                Text("Start Habit", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
             }
         }
     }

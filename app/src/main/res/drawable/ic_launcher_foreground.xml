@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/routinee_icon_clean"
+        android:drawable="@drawable/pockee_app_icon_1796108822785"
         android:gravity="center" />
 </layer-list>

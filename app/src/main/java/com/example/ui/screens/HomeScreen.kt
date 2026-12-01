@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -23,31 +24,42 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PieChartOutline
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,14 +112,18 @@ fun HomeScreen(
     onOpenDrawer: () -> Unit,
     onRefresh: () -> Unit,
     onAddExpense: () -> Unit,
+    onEditExpense: (ExpenseEntity) -> Unit,
     onNavigate: (RoutineeDestination) -> Unit,
     onSelectWallet: (String) -> Unit,
     onDeleteExpense: (Long) -> Unit
 ) {
     var walletMenuExpanded by remember { mutableStateOf(false) }
+    var showMyMoneySheet by remember { mutableStateOf(false) }
     var inspectingExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
     val pagerState = rememberPagerState(pageCount = { 2 })
-    val wallets = listOf("My Money", "Cash Wallet", "Bank Primary")
+    val wallets = remember(state.accounts) {
+        (listOf("My Money") + state.accounts.map { it.name }).distinct()
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -150,7 +166,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "Routinee",
+                            text = "pockee",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = Color.White
                         )
@@ -259,6 +275,15 @@ fun HomeScreen(
                         expanded = walletMenuExpanded,
                         onDismissRequest = { walletMenuExpanded = false }
                     ) {
+                        DropdownMenuItem(
+                            text = { Text("My Money Overview") },
+                            leadingIcon = { Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, tint = RoutineeTeal) },
+                            onClick = {
+                                walletMenuExpanded = false
+                                showMyMoneySheet = true
+                            }
+                        )
+                        HorizontalDivider(color = RoutineeDivider)
                         wallets.forEach { wallet ->
                             DropdownMenuItem(
                                 text = { Text(wallet) },
@@ -268,6 +293,15 @@ fun HomeScreen(
                                 }
                             )
                         }
+                        HorizontalDivider(color = RoutineeDivider)
+                        DropdownMenuItem(
+                            text = { Text("Manage Accounts & Cards") },
+                            leadingIcon = { Icon(Icons.Outlined.AccountBalance, contentDescription = null, tint = RoutineeTeal) },
+                            onClick = {
+                                walletMenuExpanded = false
+                                onNavigate(RoutineeDestination.ACCOUNTS)
+                            }
+                        )
                     }
                 }
             }
@@ -644,7 +678,10 @@ fun HomeScreen(
                     )
                     Text("Date: ${DateUtil.relativeDateLabel(expense.dateEpochDay)}", style = MaterialTheme.typography.bodyMedium)
                     if (expense.paymentMethod.isNotBlank()) {
-                        Text("Paid by: ${expense.paymentMethod}", style = MaterialTheme.typography.bodyMedium)
+                        val methodDesc = if (expense.accountName.isNotBlank()) "${expense.paymentMethod} · ${expense.accountName}" else expense.paymentMethod
+                        Text("Paid by: $methodDesc", style = MaterialTheme.typography.bodyMedium)
+                    } else if (expense.accountName.isNotBlank()) {
+                        Text("Account: ${expense.accountName}", style = MaterialTheme.typography.bodyMedium)
                     }
                     Text("Wallet: ${expense.wallet}", style = MaterialTheme.typography.bodyMedium)
                     if (expense.note.isNotBlank()) {
@@ -653,8 +690,18 @@ fun HomeScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { inspectingExpense = null }) {
-                    Text("Close", color = RoutineeTeal)
+                Row {
+                    TextButton(onClick = {
+                        onEditExpense(expense)
+                        inspectingExpense = null
+                    }) {
+                        Icon(Icons.Outlined.Edit, contentDescription = null, tint = RoutineeTeal, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Edit", color = RoutineeTeal)
+                    }
+                    TextButton(onClick = { inspectingExpense = null }) {
+                        Text("Close", color = RoutineeInkSecondary)
+                    }
                 }
             },
             dismissButton = {
@@ -668,6 +715,140 @@ fun HomeScreen(
                 }
             }
         )
+    }
+
+    if (showMyMoneySheet) {
+        MyMoneySummarySheet(
+            state = state,
+            onDismiss = { showMyMoneySheet = false },
+            onNavigate = { dest ->
+                showMyMoneySheet = false
+                onNavigate(dest)
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MyMoneySummarySheet(
+    state: RoutineeUiState,
+    onDismiss: () -> Unit,
+    onNavigate: (RoutineeDestination) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val left = (state.monthlyActiveIncome - state.spentThisMonth).coerceAtLeast(0.0)
+    val links = listOf(
+        Triple("Income", "Monthly salary & deposits", RoutineeDestination.INCOME to Icons.Outlined.Payments),
+        Triple("My Savings", "All-time savings & rate", RoutineeDestination.SAVINGS to Icons.Outlined.Savings),
+        Triple("Accounts & Cards", "Banks, cards, UPI & balances", RoutineeDestination.ACCOUNTS to Icons.Outlined.AccountBalance),
+        Triple("Lent & Borrowed", "Money with friends", RoutineeDestination.LENT_BORROWED to Icons.Outlined.SwapHoriz),
+        Triple("Goals", "Savings & milestone targets", RoutineeDestination.GOALS to Icons.Outlined.Bolt),
+        Triple("Analytics", "Full month & trend report", RoutineeDestination.ANALYTICS to Icons.Outlined.BarChart)
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color.White,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(RoutineeTealSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, tint = RoutineeTeal, modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text("My Money", style = MaterialTheme.typography.headlineSmall, color = RoutineeInkPrimary)
+                        Text(DateUtil.myMoneyMonthRangeLabel(), style = MaterialTheme.typography.bodySmall, color = RoutineeInkMuted)
+                    }
+                }
+                IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "Close") }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = RoutineeTealSoft.copy(alpha = 0.6f),
+                border = BorderStroke(1.dp, RoutineeTeal.copy(alpha = 0.16f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp, horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    MyMoneyStat("INCOME", CurrencyFormatter.format(state.monthlyActiveIncome, state.currency), RoutineeTealDark)
+                    MyMoneyStat("SPENT", CurrencyFormatter.format(state.spentThisMonth, state.currency), RoutineeRed)
+                    MyMoneyStat("SAVED", CurrencyFormatter.format(state.totalSavingsThisMonth, state.currency), RoutineeTeal)
+                    MyMoneyStat("LEFT", CurrencyFormatter.format(left, state.currency), BudgetPurpleStart)
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                links.forEach { (title, sub, pair) ->
+                    val (dest, icon) = pair
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onNavigate(dest) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = RoutineeCardWhite,
+                        border = BorderStroke(1.dp, RoutineeCardBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(RoutineeTealSoft),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(icon, contentDescription = null, tint = RoutineeTeal, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = RoutineeInkPrimary)
+                                Text(sub, style = MaterialTheme.typography.bodySmall, color = RoutineeInkMuted)
+                            }
+                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = RoutineeInkMuted)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MyMoneyStat(label: String, value: String, color: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = RoutineeInkMuted)
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(value, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = color)
     }
 }
 

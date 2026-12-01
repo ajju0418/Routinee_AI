@@ -22,12 +22,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Payments
@@ -150,8 +152,8 @@ fun RoutineeFloatingBottomBar(
                 )
                 BottomNavSlot(
                     label = stringResource(R.string.nav_tasks),
-                    icon = if (currentDestination == RoutineeDestination.TASKS) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircle,
-                    selected = currentDestination == RoutineeDestination.TASKS,
+                    icon = if (currentDestination == RoutineeDestination.TASKS || currentDestination == RoutineeDestination.GOALS) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircle,
+                    selected = currentDestination == RoutineeDestination.TASKS || currentDestination == RoutineeDestination.GOALS,
                     activeColor = RoutineeTeal,
                     activePillBg = RoutineeTealSoft,
                     isDark = isDark,
@@ -261,6 +263,8 @@ fun RoutineeDrawerContent(
         Triple(RoutineeDestination.HOME, stringResource(R.string.nav_home), Icons.Outlined.Home),
         Triple(RoutineeDestination.HISTORY, stringResource(R.string.nav_history), Icons.Outlined.History),
         Triple(RoutineeDestination.BUDGET, stringResource(R.string.nav_budget), Icons.Outlined.AccountBalanceWallet),
+        Triple(RoutineeDestination.ACCOUNTS, stringResource(R.string.nav_accounts), Icons.Outlined.AccountBalance),
+        Triple(RoutineeDestination.GOALS, stringResource(R.string.nav_goals), Icons.Outlined.Flag),
         Triple(RoutineeDestination.INCOME, stringResource(R.string.nav_income), Icons.Outlined.Payments),
         Triple(RoutineeDestination.SAVINGS, stringResource(R.string.nav_savings), Icons.Outlined.VerifiedUser),
         Triple(RoutineeDestination.LENT_BORROWED, stringResource(R.string.nav_lent_borrowed), Icons.Outlined.SwapHoriz),

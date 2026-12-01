@@ -4,12 +4,16 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.RoutineeRepository
+import com.example.data.local.AccountEntity
 import com.example.data.local.BudgetEntity
 import com.example.data.local.CategoryEntity
 import com.example.data.local.ExpenseEntity
+import com.example.data.local.GoalContributionEntity
+import com.example.data.local.GoalEntity
 import com.example.data.local.HabitEntity
 import com.example.data.local.HabitLogEntity
 import com.example.data.local.IncomeEntity
+import com.example.data.local.IncomeLogEntity
 import com.example.data.local.LentBorrowedEntity
 import com.example.data.local.RoutineeDatabase
 import com.example.data.local.SavingsEntity
@@ -32,17 +36,28 @@ enum class RoutineeDestination {
     HOME,
     HISTORY,
     BUDGET,
+    ACCOUNTS,
     INCOME,
     SAVINGS,
     LENT_BORROWED,
     ANALYTICS,
     TASKS,
+    GOALS,
     SETTINGS
 }
 
 data class CategorySpendSummary(
     val categoryName: String,
     val emoji: String,
+    val amount: Double,
+    val count: Int,
+    val percentage: Float
+)
+
+data class AccountSpendSummary(
+    val accountId: Long?,
+    val accountName: String,
+    val accountType: String,
     val amount: Double,
     val count: Int,
     val percentage: Float
@@ -69,10 +84,15 @@ data class RoutineeUiState(
     val categories: List<CategoryEntity> = emptyList(),
     val budgets: List<BudgetEntity> = emptyList(),
     val incomes: List<IncomeEntity> = emptyList(),
+    val incomeLogs: List<IncomeLogEntity> = emptyList(),
     val savings: List<SavingsEntity> = emptyList(),
     val lentBorrowed: List<LentBorrowedEntity> = emptyList(),
     val tasks: List<TaskEntity> = emptyList(),
     val habitsWithStats: List<HabitWithStats> = emptyList(),
+    val habitLogsByHabitId: Map<Long, Set<Long>> = emptyMap(),
+    val accounts: List<AccountEntity> = emptyList(),
+    val goals: List<GoalEntity> = emptyList(),
+    val goalContributions: List<GoalContributionEntity> = emptyList(),
     val analyticsYear: Int = DateUtil.currentYearMonth().first,
     val analyticsMonth: Int = DateUtil.currentYearMonth().second
 ) {
@@ -131,6 +151,18 @@ data class RoutineeUiState(
     val netLentBalance: Double
         get() = totalYouWillGet - totalYouOwe
 
+    val totalAccountsOpeningBalance: Double
+        get() = accounts.sumOf { it.openingBalance }
+
+    fun accountSpendAllTime(accountId: Long): Double =
+        expenses.filter { it.accountId == accountId }.sumOf { it.amount }
+
+    fun accountSpendThisMonth(accountId: Long): Double =
+        thisMonthExpenses.filter { it.accountId == accountId }.sumOf { it.amount }
+
+    val totalAccountsNetBalance: Double
+        get() = accounts.sumOf { it.openingBalance - accountSpendAllTime(it.id) }
+
     fun categoryBreakdownFor(year: Int, month: Int): List<CategorySpendSummary> {
         val monthItems = expenses.filter { DateUtil.yearMonthOf(it.dateEpochDay) == (year to month) }
         val total = monthItems.sumOf { it.amount }
@@ -147,6 +179,53 @@ data class RoutineeUiState(
                 )
             }
             .sortedByDescending { it.amount }
+    }
+
+    fun paymentMethodBreakdownFor(year: Int, month: Int): List<AccountSpendSummary> {
+        val monthItems = expenses.filter { DateUtil.yearMonthOf(it.dateEpochDay) == (year to month) }
+        val total = monthItems.sumOf { it.amount }
+        if (total <= 0.0) return emptyList()
+        return monthItems.groupBy { it.paymentMethod.ifBlank { "Untagged" } }
+            .map { (method, list) ->
+                val sum = list.sumOf { it.amount }
+                AccountSpendSummary(
+                    accountId = null,
+                    accountName = method,
+                    accountType = method.uppercase(),
+                    amount = sum,
+                    count = list.size,
+                    percentage = ((sum / total) * 100.0).toFloat()
+                )
+            }
+            .sortedByDescending { it.amount }
+    }
+
+    fun accountBreakdownFor(year: Int, month: Int): List<AccountSpendSummary> {
+        val monthItems = expenses.filter { DateUtil.yearMonthOf(it.dateEpochDay) == (year to month) }
+        val total = monthItems.sumOf { it.amount }
+        if (total <= 0.0) return emptyList()
+        val accountMap = accounts.associateBy { it.id }
+        return monthItems.groupBy { it.accountId to (it.accountName.ifBlank { it.paymentMethod.ifBlank { "Unlinked" } }) }
+            .map { (key, list) ->
+                val sum = list.sumOf { it.amount }
+                val acc = key.first?.let { accountMap[it] }
+                AccountSpendSummary(
+                    accountId = key.first,
+                    accountName = acc?.name ?: key.second,
+                    accountType = acc?.type ?: list.first().paymentMethod.ifBlank { "OTHER" },
+                    amount = sum,
+                    count = list.size,
+                    percentage = ((sum / total) * 100.0).toFloat()
+                )
+            }
+            .sortedByDescending { it.amount }
+    }
+
+    fun taggedExpenseRatioFor(year: Int, month: Int): Float {
+        val monthItems = expenses.filter { DateUtil.yearMonthOf(it.dateEpochDay) == (year to month) }
+        if (monthItems.isEmpty()) return 0f
+        val tagged = monthItems.count { it.accountId != null || it.paymentMethod.isNotBlank() }
+        return tagged.toFloat() / monthItems.size.toFloat()
     }
 
     val thisMonthCategoryBreakdown: List<CategorySpendSummary>
@@ -218,21 +297,39 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
         FinanceSlice2(savings, lent, tasks, habits, logs)
     }
 
+    private val financePart3 = combine(
+        repository.accounts,
+        repository.goals,
+        repository.goalContributions,
+        repository.incomeLogs
+    ) { accounts, goals, goalContributions, incomeLogs ->
+        FinanceSlice3(accounts, goals, goalContributions, incomeLogs)
+    }
+
     val uiState: StateFlow<RoutineeUiState> = combine(
         financePart1,
         financePart2,
+        financePart3,
         _analyticsYearMonth
-    ) { p1, p2, ym ->
+    ) { p1, p2, p3, ym ->
+        val logsByHabit = p2.habitLogs.groupBy { it.habitId }.mapValues { (_, list) ->
+            list.map { it.dateEpochDay }.toSet()
+        }
         RoutineeUiState(
             settings = p1.settings,
             expenses = p1.expenses,
             categories = p1.categories,
             budgets = p1.budgets,
             incomes = p1.incomes,
+            incomeLogs = p3.incomeLogs,
             savings = p2.savings,
             lentBorrowed = p2.lentBorrowed,
             tasks = p2.tasks,
             habitsWithStats = computeHabitStats(p2.habits, p2.habitLogs),
+            habitLogsByHabitId = logsByHabit,
+            accounts = p3.accounts,
+            goals = p3.goals,
+            goalContributions = p3.goalContributions,
             analyticsYear = ym.first,
             analyticsMonth = ym.second
         )
@@ -245,6 +342,10 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
     init {
         viewModelScope.launch {
             repository.ensureDefaultCategories()
+            val processed = repository.processDuePaydays()
+            if (processed > 0) {
+                emitToast("Processed $processed due payday credit(s)")
+            }
         }
     }
 
@@ -262,16 +363,26 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshSummaryFeedback() {
-        emitToast("All offline totals are up to date")
+        viewModelScope.launch {
+            val processed = repository.processDuePaydays()
+            if (processed > 0) {
+                emitToast("Synced $processed payday credit(s) & updated totals")
+            } else {
+                emitToast("All offline totals are up to date")
+            }
+        }
     }
 
+    // Expenses & Categories
     fun addExpense(
         amount: Double,
         categoryName: String,
         categoryEmoji: String,
         dateEpochDay: Long,
         paymentMethod: String,
-        note: String
+        note: String,
+        accountId: Long? = null,
+        accountName: String = ""
     ) {
         viewModelScope.launch {
             repository.addExpense(
@@ -282,10 +393,19 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
                     dateEpochDay = dateEpochDay,
                     paymentMethod = paymentMethod,
                     note = note.trim(),
-                    wallet = uiState.value.settings.activeWallet
+                    wallet = uiState.value.settings.activeWallet,
+                    accountId = accountId,
+                    accountName = accountName
                 )
             )
             emitToast("Expense saved")
+        }
+    }
+
+    fun updateExpense(expense: ExpenseEntity) {
+        viewModelScope.launch {
+            repository.updateExpense(expense)
+            emitToast("Expense updated")
         }
     }
 
@@ -299,10 +419,61 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
     fun addCustomCategory(name: String, emoji: String, tintHex: Long) {
         viewModelScope.launch {
             repository.addCustomCategory(name, emoji, tintHex)
-            emitToast("Category \"$name\" added")
+            emitToast("Category \"${name.trim()}\" added")
         }
     }
 
+    fun updateCustomCategory(category: CategoryEntity) {
+        viewModelScope.launch {
+            repository.updateCustomCategory(category)
+            emitToast("Category updated")
+        }
+    }
+
+    fun deleteCustomCategory(id: Long) {
+        viewModelScope.launch {
+            repository.deleteCategory(id)
+            emitToast("Category removed")
+        }
+    }
+
+    // Accounts
+    fun addAccount(
+        name: String,
+        type: String,
+        lastFour: String,
+        openingBalance: Double,
+        accentHex: Long
+    ) {
+        viewModelScope.launch {
+            repository.addAccount(
+                AccountEntity(
+                    name = name.trim(),
+                    type = type,
+                    lastFour = lastFour.trim(),
+                    openingBalance = openingBalance,
+                    accentHex = accentHex
+                )
+            )
+            emitToast("Account added")
+        }
+    }
+
+    fun updateAccount(account: AccountEntity) {
+        viewModelScope.launch {
+            repository.updateAccount(account.copy(name = account.name.trim(), lastFour = account.lastFour.trim()))
+            emitToast("Account updated")
+        }
+    }
+
+    fun deleteAccount(id: Long) {
+        viewModelScope.launch {
+            repository.deleteAccount(id)
+            emitToast("Account deleted")
+        }
+    }
+
+    // Budgets
     fun upsertBudget(categoryName: String, emoji: String, amount: Double) {
         viewModelScope.launch {
             repository.upsertBudget(categoryName, emoji, amount)
@@ -325,13 +496,15 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    // Incomes
     fun addIncome(
         name: String,
         type: String,
         amount: Double,
         payDay: Int,
         startFrom: String,
-        dateEpochDay: Long
+        dateEpochDay: Long,
+        autoSavePercent: Double = 0.0
     ) {
         viewModelScope.launch {
             repository.addIncome(
@@ -342,10 +515,19 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
                     payDay = payDay,
                     startFrom = startFrom,
                     isActive = true,
-                    dateEpochDay = dateEpochDay
+                    dateEpochDay = dateEpochDay,
+                    autoSavePercent = autoSavePercent.coerceIn(0.0, 100.0)
                 )
             )
-            emitToast("Income added")
+            val processed = repository.processDuePaydays()
+            emitToast(if (processed > 0) "Income added & credited" else "Income added")
+        }
+    }
+
+    fun updateIncome(income: IncomeEntity) {
+        viewModelScope.launch {
+            repository.updateIncome(income.copy(name = income.name.trim()))
+            emitToast("Income updated")
         }
     }
 
@@ -362,6 +544,7 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    // Savings
     fun addSaving(amount: Double, type: String, dateEpochDay: Long, note: String) {
         viewModelScope.launch {
             repository.addSaving(
@@ -376,6 +559,13 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun updateSaving(saving: SavingsEntity) {
+        viewModelScope.launch {
+            repository.updateSaving(saving.copy(note = saving.note.trim()))
+            emitToast("Savings entry updated")
+        }
+    }
+
     fun deleteSaving(id: Long) {
         viewModelScope.launch {
             repository.deleteSaving(id)
@@ -383,6 +573,63 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    // Goals
+    fun addGoal(
+        title: String,
+        targetAmount: Double,
+        targetDateEpochDay: Long?,
+        emoji: String,
+        accentHex: Long
+    ) {
+        viewModelScope.launch {
+            repository.addGoal(
+                GoalEntity(
+                    title = title.trim(),
+                    targetAmount = targetAmount,
+                    targetDateEpochDay = targetDateEpochDay,
+                    emoji = emoji,
+                    accentHex = accentHex
+                )
+            )
+            emitToast("Goal created")
+        }
+    }
+
+    fun updateGoal(goal: GoalEntity) {
+        viewModelScope.launch {
+            repository.updateGoal(goal.copy(title = goal.title.trim()))
+            emitToast("Goal updated")
+        }
+    }
+
+    fun addGoalContribution(
+        goal: GoalEntity,
+        amount: Double,
+        dateEpochDay: Long,
+        note: String,
+        alsoRecordSavings: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.addGoalContribution(goal, amount, dateEpochDay, note, alsoRecordSavings)
+            emitToast("Added to ${goal.title}")
+        }
+    }
+
+    fun toggleGoalCompleted(goal: GoalEntity) {
+        viewModelScope.launch {
+            repository.toggleGoalCompleted(goal)
+            emitToast(if (!goal.isCompleted) "Goal marked achieved!" else "Goal reopened")
+        }
+    }
+
+    fun deleteGoal(id: Long) {
+        viewModelScope.launch {
+            repository.deleteGoal(id)
+            emitToast("Goal deleted")
+        }
+    }
+
+    // Lent & Borrowed
     fun addLentBorrowed(
         type: String,
         amount: Double,
@@ -403,6 +650,13 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
                 )
             )
             emitToast(if (type == "LENT") "Lent record added" else "Borrowed record added")
+        }
+    }
+
+    fun updateLentBorrowed(record: LentBorrowedEntity) {
+        viewModelScope.launch {
+            repository.updateLentBorrowed(record.copy(personName = record.personName.trim(), note = record.note.trim()))
+            emitToast("Record updated")
         }
     }
 
@@ -427,10 +681,24 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun addTask(title: String, description: String) {
+    // Tasks
+    fun addTask(
+        title: String,
+        description: String,
+        priority: String = "Medium",
+        dueDateEpochDay: Long? = null,
+        category: String = ""
+    ) {
         viewModelScope.launch {
-            repository.addTask(title, description)
+            repository.addTask(title, description, priority, dueDateEpochDay, category)
             emitToast("Task created")
+        }
+    }
+
+    fun updateTask(task: TaskEntity) {
+        viewModelScope.launch {
+            repository.updateTask(task.copy(title = task.title.trim(), description = task.description.trim()))
+            emitToast("Task updated")
         }
     }
 
@@ -445,16 +713,37 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun addHabit(title: String, emoji: String, accentHex: Long) {
+    // Habits
+    fun addHabit(title: String, emoji: String, accentHex: Long, category: String = "General") {
         viewModelScope.launch {
-            repository.addHabit(title, emoji, accentHex)
+            repository.addHabit(title, emoji, accentHex, category)
             emitToast("Habit added")
+        }
+    }
+
+    fun addHabitsBulk(habits: List<HabitEntity>) {
+        viewModelScope.launch {
+            repository.addHabitsBulk(habits)
+            emitToast("Added ${habits.size} habit(s)")
+        }
+    }
+
+    fun updateHabit(habit: HabitEntity) {
+        viewModelScope.launch {
+            repository.updateHabit(habit.copy(title = habit.title.trim()))
+            emitToast("Habit updated")
         }
     }
 
     fun toggleHabitToday(habitId: Long) {
         viewModelScope.launch {
             repository.toggleHabitCheckIn(habitId, DateUtil.todayEpochDay())
+        }
+    }
+
+    fun toggleHabitOnDate(habitId: Long, epochDay: Long) {
+        viewModelScope.launch {
+            repository.toggleHabitCheckIn(habitId, epochDay)
         }
     }
 
@@ -465,6 +754,7 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    // Profile & Export / Restore
     fun updateProfile(name: String, email: String) {
         viewModelScope.launch {
             repository.updateProfile(name, email)
@@ -483,6 +773,10 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             repository.updateWallet(wallet)
         }
+    }
+
+    fun generateExpensesCsv(expenses: List<ExpenseEntity>): String {
+        return repository.exportExpensesCsv(expenses, uiState.value.currency)
     }
 
     fun exportBackup(onReady: (String) -> Unit) {
@@ -513,50 +807,52 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
         _snackbarEvents.tryEmit(message)
     }
 
-    private fun computeHabitStats(
-        habits: List<HabitEntity>,
-        logs: List<HabitLogEntity>
-    ): List<HabitWithStats> {
-        val today = DateUtil.todayEpochDay()
-        val logsByHabit = logs.groupBy { it.habitId }.mapValues { (_, list) ->
-            list.map { it.dateEpochDay }.toSet()
-        }
-        return habits.map { habit ->
-            val days = logsByHabit[habit.id].orEmpty()
-            val completedToday = today in days
-
-            // Current streak: consecutive days ending today (or yesterday if not checked in yet today)
-            var currentStreak = 0
-            var cursor = if (completedToday) today else today - 1
-            while (cursor in days) {
-                currentStreak++
-                cursor--
+    companion object {
+        fun computeHabitStats(
+            habits: List<HabitEntity>,
+            logs: List<HabitLogEntity>,
+            todayEpochDay: Long = DateUtil.todayEpochDay()
+        ): List<HabitWithStats> {
+            val logsByHabit = logs.groupBy { it.habitId }.mapValues { (_, list) ->
+                list.map { it.dateEpochDay }.toSet()
             }
+            return habits.map { habit ->
+                val days = logsByHabit[habit.id].orEmpty()
+                val completedToday = todayEpochDay in days
 
-            // Best streak across all logged days
-            var bestStreak = 0
-            if (days.isNotEmpty()) {
-                val sorted = days.sorted()
-                var run = 1
-                bestStreak = 1
-                for (i in 1 until sorted.size) {
-                    if (sorted[i] == sorted[i - 1] + 1L) {
-                        run++
-                        if (run > bestStreak) bestStreak = run
-                    } else {
-                        run = 1
+                // Current streak: consecutive days ending today (or yesterday if not checked in yet today)
+                var currentStreak = 0
+                var cursor = if (completedToday) todayEpochDay else todayEpochDay - 1
+                while (cursor in days) {
+                    currentStreak++
+                    cursor--
+                }
+
+                // Best streak across all logged days
+                var bestStreak = 0
+                if (days.isNotEmpty()) {
+                    val sorted = days.sorted()
+                    var run = 1
+                    bestStreak = 1
+                    for (i in 1 until sorted.size) {
+                        if (sorted[i] == sorted[i - 1] + 1L) {
+                            run++
+                            if (run > bestStreak) bestStreak = run
+                        } else {
+                            run = 1
+                        }
                     }
                 }
-            }
 
-            val last7 = (6 downTo 0).map { offset -> (today - offset) in days }
-            HabitWithStats(
-                habit = habit,
-                completedToday = completedToday,
-                currentStreak = currentStreak,
-                bestStreak = bestStreak,
-                last7Days = last7
-            )
+                val last7 = (6 downTo 0).map { offset -> (todayEpochDay - offset) in days }
+                HabitWithStats(
+                    habit = habit,
+                    completedToday = completedToday,
+                    currentStreak = currentStreak,
+                    bestStreak = bestStreak,
+                    last7Days = last7
+                )
+            }
         }
     }
 
@@ -574,5 +870,12 @@ class RoutineeViewModel(application: Application) : AndroidViewModel(application
         val tasks: List<TaskEntity>,
         val habits: List<HabitEntity>,
         val habitLogs: List<HabitLogEntity>
+    )
+
+    private data class FinanceSlice3(
+        val accounts: List<AccountEntity>,
+        val goals: List<GoalEntity>,
+        val goalContributions: List<GoalContributionEntity>,
+        val incomeLogs: List<IncomeLogEntity>
     )
 }

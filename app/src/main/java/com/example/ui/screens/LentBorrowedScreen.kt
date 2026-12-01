@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NorthEast
@@ -114,6 +115,7 @@ fun LentBorrowedScreen(
     state: RoutineeUiState,
     onBack: () -> Unit,
     onAddRecord: (String, Double, String, Long, Long?, String) -> Unit,
+    onUpdateRecord: (LentBorrowedEntity) -> Unit,
     onRecordPartPayment: (LentBorrowedEntity, Double) -> Unit,
     onToggleSettled: (LentBorrowedEntity) -> Unit,
     onDeleteRecord: (Long) -> Unit
@@ -121,6 +123,7 @@ fun LentBorrowedScreen(
     val context = LocalContext.current
     var showNewSheet by remember { mutableStateOf(false) }
     var sheetInitialType by remember { mutableStateOf("LENT") }
+    var editingRecord by remember { mutableStateOf<LentBorrowedEntity?>(null) }
     var partPayTarget by remember { mutableStateOf<LentBorrowedEntity?>(null) }
 
     val willGet = state.totalYouWillGet
@@ -632,8 +635,17 @@ fun LentBorrowedScreen(
                                 Spacer(modifier = Modifier.weight(1f))
                             }
                             IconButton(
+                                onClick = {
+                                    editingRecord = record
+                                    showNewSheet = true
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Outlined.Edit, contentDescription = "Edit record", tint = RoutineeInkSecondary, modifier = Modifier.size(17.dp))
+                            }
+                            IconButton(
                                 onClick = { onDeleteRecord(record.id) },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(34.dp)
                             ) {
                                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete", tint = RoutineeInkMuted, modifier = Modifier.size(18.dp))
                             }
@@ -648,9 +660,28 @@ fun LentBorrowedScreen(
         NewLentBorrowedSheet(
             currency = state.currency,
             initialType = sheetInitialType,
-            onDismiss = { showNewSheet = false },
+            existing = editingRecord,
+            onDismiss = {
+                editingRecord = null
+                showNewSheet = false
+            },
             onSave = { type, amt, person, dateDay, paybackDay, note ->
-                onAddRecord(type, amt, person, dateDay, paybackDay, note)
+                val target = editingRecord
+                if (target == null) {
+                    onAddRecord(type, amt, person, dateDay, paybackDay, note)
+                } else {
+                    onUpdateRecord(
+                        target.copy(
+                            type = type,
+                            amount = amt,
+                            personName = person,
+                            dateEpochDay = dateDay,
+                            paybackEpochDay = paybackDay,
+                            note = note.trim()
+                        )
+                    )
+                }
+                editingRecord = null
                 showNewSheet = false
             }
         )
@@ -763,17 +794,24 @@ private fun LentActionCard(
 private fun NewLentBorrowedSheet(
     currency: String,
     initialType: String,
+    existing: LentBorrowedEntity? = null,
     onDismiss: () -> Unit,
     onSave: (String, Double, String, Long, Long?, String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var type by remember { mutableStateOf(initialType) }
-    var amountText by remember { mutableStateOf("") }
-    var personName by remember { mutableStateOf("") }
-    var dateEpochDay by remember { mutableLongStateOf(DateUtil.todayEpochDay()) }
-    var paybackOption by remember { mutableStateOf("NONE") }
-    var note by remember { mutableStateOf("") }
+    var type by remember(existing) { mutableStateOf(existing?.type ?: initialType) }
+    var amountText by remember(existing) {
+        mutableStateOf(if (existing != null) existing.amount.toLong().toString() else "")
+    }
+    var personName by remember(existing) { mutableStateOf(existing?.personName ?: "") }
+    var dateEpochDay by remember(existing) { mutableLongStateOf(existing?.dateEpochDay ?: DateUtil.todayEpochDay()) }
+    var paybackOption by remember(existing) {
+        mutableStateOf(if (existing?.paybackEpochDay != null) "CUSTOM" else "NONE")
+    }
+    var customPaybackEpochDay by remember(existing) { mutableStateOf(existing?.paybackEpochDay) }
+    var note by remember(existing) { mutableStateOf(existing?.note ?: "") }
     var showDatePicker by remember { mutableStateOf(false) }
+    var showPaybackDatePicker by remember { mutableStateOf(false) }
 
     val isLent = type == "LENT"
     val accent = if (isLent) RoutineeCyanTeal else RoutineeRed
@@ -786,6 +824,7 @@ private fun NewLentBorrowedSheet(
         "1W" -> dateEpochDay + 7
         "2W" -> dateEpochDay + 14
         "1M" -> dateEpochDay + 30
+        "CUSTOM" -> customPaybackEpochDay
         else -> null
     }
 
@@ -810,7 +849,7 @@ private fun NewLentBorrowedSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "New record",
+                    text = if (existing == null) "New record" else "Edit record",
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = RoutineeInkPrimary
                 )
@@ -1088,6 +1127,33 @@ private fun NewLentBorrowedSheet(
                             )
                         }
                     }
+                    val customActive = paybackOption == "CUSTOM"
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { showPaybackDatePicker = true },
+                        shape = RoundedCornerShape(50),
+                        color = if (customActive) accent else RoutineeCardWhite,
+                        border = if (customActive) null else BorderStroke(1.dp, RoutineeCardBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CalendarToday,
+                                contentDescription = null,
+                                tint = if (customActive) Color.White else RoutineeInkSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (customActive && customPaybackEpochDay != null) DateUtil.shortDayMonth(customPaybackEpochDay!!) else "Pick date",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (customActive) Color.White else RoutineeInkPrimary
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1176,6 +1242,25 @@ private fun NewLentBorrowedSheet(
                 }) { Text("OK", color = accent) }
             },
             dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancel") } }
+        ) { DatePicker(state = pickerState) }
+    }
+
+    if (showPaybackDatePicker) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = DateUtil.epochDayToUtcMillis(customPaybackEpochDay ?: (dateEpochDay + 7))
+        )
+        DatePickerDialog(
+            onDismissRequest = { showPaybackDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickerState.selectedDateMillis?.let {
+                        customPaybackEpochDay = DateUtil.epochDayFromMillis(it)
+                        paybackOption = "CUSTOM"
+                    }
+                    showPaybackDatePicker = false
+                }) { Text("OK", color = accent) }
+            },
+            dismissButton = { TextButton(onClick = { showPaybackDatePicker = false }) { Text("Cancel") } }
         ) { DatePicker(state = pickerState) }
     }
 }

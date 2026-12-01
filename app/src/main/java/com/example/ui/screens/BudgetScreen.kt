@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.BudgetEntity
@@ -72,6 +73,7 @@ import com.example.data.local.DefaultCategories
 import com.example.ui.RoutineeDestination
 import com.example.ui.RoutineeUiState
 import com.example.ui.components.CategoryIconBadge
+import com.example.ui.components.CategoryVisuals
 import com.example.ui.theme.BudgetPurpleEnd
 import com.example.ui.theme.BudgetPurpleMid
 import com.example.ui.theme.BudgetPurpleStart
@@ -454,7 +456,7 @@ fun BudgetScreen(
     }
 
     if (showSingleBudgetDialog) {
-        SingleBudgetDialog(
+        AddOrEditBudgetSheet(
             existing = editingBudget,
             state = state,
             onDismiss = { showSingleBudgetDialog = false },
@@ -729,54 +731,197 @@ private fun QuickSetupBudgetsSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SingleBudgetDialog(
+private fun AddOrEditBudgetSheet(
     existing: BudgetEntity?,
     state: RoutineeUiState,
     onDismiss: () -> Unit,
     onSave: (String, String, Double) -> Unit
 ) {
-    var categoryName by remember { mutableStateOf(existing?.categoryName ?: "Food") }
-    var amountText by remember { mutableStateOf(existing?.monthlyLimit?.toLong()?.toString() ?: "") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Create Budget" else "Edit ${existing.categoryName} Budget") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = categoryName,
-                    onValueChange = { categoryName = it },
-                    label = { Text("Category") },
-                    singleLine = true,
-                    enabled = existing == null,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
-                    label = { Text("Monthly Limit (${state.currency})") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
-                )
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val allCategoryOptions = remember(state.categories) {
+        val list = state.categories.filter { it.name != "More" }.toMutableList()
+        DefaultCategories.extendedPresets.forEach { ext ->
+            if (list.none { it.name.equals(ext.name, ignoreCase = true) }) {
+                list += ext
             }
-        },
-        confirmButton = {
-            val amt = amountText.toDoubleOrNull() ?: 0.0
+        }
+        list
+    }
+    var categoryName by remember(existing) { mutableStateOf(existing?.categoryName ?: "Food") }
+    var amountText by remember(existing) { mutableStateOf(existing?.monthlyLimit?.toLong()?.toString() ?: "") }
+    val amt = amountText.toDoubleOrNull() ?: 0.0
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color.White,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(if (existing == null) "NEW BUDGET" else "EDIT BUDGET", style = MaterialTheme.typography.labelSmall, color = RoutineeTeal)
+                    Text(if (existing == null) "Add Budget" else "Edit ${existing.categoryName}", style = MaterialTheme.typography.headlineSmall, color = RoutineeInkPrimary)
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(RoutineeFieldBg)
+                ) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Close", tint = RoutineeInkSecondary, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            // Budget Amount card with Monthly reset pill & quick amounts (matches Add Budget screenshot)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xFFFAFBFD),
+                border = BorderStroke(1.dp, RoutineeCardBorder)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("BUDGET AMOUNT", style = MaterialTheme.typography.labelSmall, color = RoutineeInkMuted)
+                        Surface(shape = RoundedCornerShape(12.dp), color = RoutineeTealSoft) {
+                            Text(
+                                text = "Monthly reset",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RoutineeTealDark,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(state.currency, style = MaterialTheme.typography.headlineMedium, color = RoutineeTeal)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        BasicTextField(
+                            value = amountText,
+                            onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            textStyle = MaterialTheme.typography.displayMedium.copy(color = RoutineeInkPrimary),
+                            cursorBrush = SolidColor(RoutineeTeal),
+                            decorationBox = { inner ->
+                                if (amountText.isEmpty()) {
+                                    Text("0", style = MaterialTheme.typography.displayMedium, color = Color(0xFFBFC8D4))
+                                }
+                                inner()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1000 to "1k", 2000 to "2k", 5000 to "5k", 10000 to "10k").forEach { (valNum, shortLbl) ->
+                            val selectedQuick = amountText == valNum.toString()
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { amountText = valNum.toString() },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selectedQuick) RoutineeTeal else RoutineeCardWhite,
+                                border = BorderStroke(1.dp, if (selectedQuick) RoutineeTeal else RoutineeCardBorder)
+                            ) {
+                                Text(
+                                    text = "${state.currency}$shortLbl",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selectedQuick) Color.White else RoutineeInkPrimary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (existing == null) {
+                Text("SELECT CATEGORY", style = MaterialTheme.typography.labelSmall, color = RoutineeInkMuted)
+                val rows = allCategoryOptions.chunked(3)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rows.forEach { row ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { cat ->
+                                val selected = categoryName.equals(cat.name, ignoreCase = true)
+                                val visual = CategoryVisuals.styleFor(cat.name, cat.tintHex)
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { categoryName = cat.name },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (selected) RoutineeTeal else visual.bgColor,
+                                    border = if (selected) BorderStroke(1.5.dp, RoutineeTealDark) else null
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        CategoryIconBadge(
+                                            categoryName = cat.name,
+                                            fallbackEmoji = cat.emoji,
+                                            size = 30.dp,
+                                            iconSize = 16.dp,
+                                            cornerRadius = 9.dp,
+                                            selected = selected
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = cat.name,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selected) Color.White else RoutineeInkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+
             Button(
                 onClick = {
-                    val emoji = existing?.categoryEmoji ?: DefaultCategories.emojiFor(categoryName)
+                    val emoji = existing?.categoryEmoji
+                        ?: allCategoryOptions.firstOrNull { it.name.equals(categoryName, ignoreCase = true) }?.emoji
+                        ?: DefaultCategories.emojiFor(categoryName)
                     onSave(categoryName.trim(), emoji, amt)
                 },
-                enabled = categoryName.isNotBlank() && amt > 0,
+                enabled = categoryName.isNotBlank() && amt > 0.0,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = RoutineeTeal)
             ) {
-                Text("Save")
+                Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (existing == null) "Save Budget" else "Update Budget", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
-    )
+    }
 }

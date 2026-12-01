@@ -22,6 +22,9 @@ interface RoutineeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertExpenses(expenses: List<ExpenseEntity>)
 
+    @Update
+    suspend fun updateExpense(expense: ExpenseEntity)
+
     @Query("DELETE FROM expenses WHERE id = :id")
     suspend fun deleteExpense(id: Long)
 
@@ -43,6 +46,12 @@ interface RoutineeDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategory(category: CategoryEntity): Long
+
+    @Update
+    suspend fun updateCategory(category: CategoryEntity)
+
+    @Query("DELETE FROM categories WHERE id = :id")
+    suspend fun deleteCategory(id: Long)
 
     @Query("DELETE FROM categories")
     suspend fun clearCategories()
@@ -91,6 +100,25 @@ interface RoutineeDao {
     @Query("DELETE FROM incomes")
     suspend fun clearIncomes()
 
+    // Income Logs
+    @Query("SELECT * FROM income_logs ORDER BY payDateEpochDay DESC, createdAt DESC")
+    fun observeIncomeLogs(): Flow<List<IncomeLogEntity>>
+
+    @Query("SELECT * FROM income_logs ORDER BY payDateEpochDay DESC, createdAt DESC")
+    suspend fun getIncomeLogsSnapshot(): List<IncomeLogEntity>
+
+    @Query("SELECT COUNT(*) FROM income_logs WHERE incomeId = :incomeId AND yearMonth = :yearMonth")
+    suspend fun countIncomeLogForMonth(incomeId: Long, yearMonth: Int): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIncomeLog(log: IncomeLogEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIncomeLogs(logs: List<IncomeLogEntity>)
+
+    @Query("DELETE FROM income_logs")
+    suspend fun clearIncomeLogs()
+
     // Savings
     @Query("SELECT * FROM savings ORDER BY dateEpochDay DESC, createdAt DESC")
     fun observeSavings(): Flow<List<SavingsEntity>>
@@ -103,6 +131,9 @@ interface RoutineeDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSavings(savings: List<SavingsEntity>)
+
+    @Update
+    suspend fun updateSaving(saving: SavingsEntity)
 
     @Query("DELETE FROM savings WHERE id = :id")
     suspend fun deleteSaving(id: Long)
@@ -167,6 +198,9 @@ interface RoutineeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertHabits(habits: List<HabitEntity>)
 
+    @Update
+    suspend fun updateHabit(habit: HabitEntity)
+
     @Query("DELETE FROM habits WHERE id = :id")
     suspend fun deleteHabit(id: Long)
 
@@ -196,4 +230,66 @@ interface RoutineeDao {
 
     @Query("DELETE FROM habit_logs")
     suspend fun clearHabitLogs()
+
+    // Accounts
+    @Query("SELECT * FROM accounts ORDER BY createdAt ASC")
+    fun observeAccounts(): Flow<List<AccountEntity>>
+
+    @Query("SELECT * FROM accounts ORDER BY createdAt ASC")
+    suspend fun getAccountsSnapshot(): List<AccountEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAccount(account: AccountEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAccounts(accounts: List<AccountEntity>)
+
+    @Update
+    suspend fun updateAccount(account: AccountEntity)
+
+    @Query("DELETE FROM accounts WHERE id = :id")
+    suspend fun deleteAccount(id: Long)
+
+    @Query("DELETE FROM accounts")
+    suspend fun clearAccounts()
+
+    // Goals & Contributions
+    @Query("SELECT * FROM goals ORDER BY isCompleted ASC, createdAt DESC")
+    fun observeGoals(): Flow<List<GoalEntity>>
+
+    @Query("SELECT * FROM goals ORDER BY createdAt DESC")
+    suspend fun getGoalsSnapshot(): List<GoalEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertGoal(goal: GoalEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertGoals(goals: List<GoalEntity>)
+
+    @Update
+    suspend fun updateGoal(goal: GoalEntity)
+
+    @Query("DELETE FROM goals WHERE id = :id")
+    suspend fun deleteGoal(id: Long)
+
+    @Query("DELETE FROM goal_contributions WHERE goalId = :goalId")
+    suspend fun deleteGoalContributionsForGoal(goalId: Long)
+
+    @Query("DELETE FROM goals")
+    suspend fun clearGoals()
+
+    @Query("SELECT * FROM goal_contributions ORDER BY dateEpochDay DESC, createdAt DESC")
+    fun observeGoalContributions(): Flow<List<GoalContributionEntity>>
+
+    @Query("SELECT * FROM goal_contributions ORDER BY dateEpochDay DESC, createdAt DESC")
+    suspend fun getGoalContributionsSnapshot(): List<GoalContributionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertGoalContribution(contribution: GoalContributionEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertGoalContributions(contributions: List<GoalContributionEntity>)
+
+    @Query("DELETE FROM goal_contributions")
+    suspend fun clearGoalContributions()
 }

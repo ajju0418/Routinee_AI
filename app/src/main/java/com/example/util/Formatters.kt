@@ -139,6 +139,48 @@ object DateUtil {
             else -> "${day}th"
         }
     }
+
+    fun yearMonthKey(year: Int, month: Int): Int = year * 100 + (month + 1)
+
+    fun yearMonthKeyOf(epochDay: Long): Int {
+        val (y, m) = yearMonthOf(epochDay)
+        return yearMonthKey(y, m)
+    }
+
+    fun epochDayOf(year: Int, month: Int, day: Int): Long {
+        val clampedDay = day.coerceIn(1, daysInMonth(year, month))
+        val cal = Calendar.getInstance()
+        cal.clear()
+        cal.set(year, month, clampedDay)
+        return calendarToEpochDay(cal)
+    }
+
+    /** Returns 0 for Sunday through 6 for Saturday. */
+    fun firstDayOfWeekOfMonth(year: Int, month: Int): Int {
+        val cal = Calendar.getInstance()
+        cal.clear()
+        cal.set(year, month, 1)
+        return (cal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY).coerceIn(0, 6)
+    }
+
+    fun formatIsoDate(epochDay: Long): String {
+        val cal = epochDayToCalendar(epochDay)
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    }
+
+    fun daysLeftInCurrentMonth(): Int {
+        val (y, m) = currentYearMonth()
+        val totalDays = daysInMonth(y, m)
+        return (totalDays - dayOfMonthToday() + 1).coerceAtLeast(1)
+    }
+
+    fun myMoneyMonthRangeLabel(): String {
+        val (y, m) = currentYearMonth()
+        val shortMonth = shortMonthLabel(y, m)
+        val lastDay = daysInMonth(y, m)
+        val left = daysLeftInCurrentMonth()
+        return "1 $shortMonth – $lastDay $shortMonth · $left ${if (left == 1) "day" else "days"} left"
+    }
 }
 
 object CurrencyFormatter {

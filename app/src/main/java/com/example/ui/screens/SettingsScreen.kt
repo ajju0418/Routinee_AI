@@ -19,11 +19,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CloudDownload
@@ -31,7 +35,9 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.CurrencyRupee
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,6 +87,28 @@ import com.example.util.CurrencyFormatter
 private val LavenderInk = Color(0xFF6D28D9)
 private val LavenderBorder = Color(0xFFC4B5FD)
 
+private data class CurrencyOption(val symbol: String, val code: String, val name: String)
+
+private val SUPPORTED_CURRENCIES = listOf(
+    CurrencyOption("₹", "INR", "Indian Rupee"),
+    CurrencyOption("$", "USD", "US Dollar"),
+    CurrencyOption("€", "EUR", "Euro"),
+    CurrencyOption("£", "GBP", "British Pound"),
+    CurrencyOption("د.إ", "AED", "UAE Dirham"),
+    CurrencyOption("S$", "SGD", "Singapore Dollar"),
+    CurrencyOption("A$", "AUD", "Australian Dollar"),
+    CurrencyOption("C$", "CAD", "Canadian Dollar"),
+    CurrencyOption("¥", "JPY", "Japanese Yen"),
+    CurrencyOption("CHF", "CHF", "Swiss Franc"),
+    CurrencyOption("NZ$", "NZD", "New Zealand Dollar"),
+    CurrencyOption("RM", "MYR", "Malaysian Ringgit"),
+    CurrencyOption("฿", "THB", "Thai Baht"),
+    CurrencyOption("﷼", "SAR", "Saudi Riyal"),
+    CurrencyOption("₩", "KRW", "South Korean Won"),
+    CurrencyOption("R$", "BRL", "Brazilian Real"),
+    CurrencyOption("R", "ZAR", "South African Rand")
+)
+
 @Composable
 fun SettingsScreen(
     state: RoutineeUiState,
@@ -89,6 +117,7 @@ fun SettingsScreen(
     onUpdateProfile: (String, String) -> Unit,
     onUpdateCurrency: (String) -> Unit,
     onRequestExportJson: ((String) -> Unit) -> Unit,
+    onRequestExportCsv: () -> String,
     onImportJson: (String) -> Unit,
     onClearAllData: () -> Unit,
     onShowMessage: (String) -> Unit
@@ -96,7 +125,9 @@ fun SettingsScreen(
     val context = LocalContext.current
     var showEditProfile by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showCurrencyPicker by remember { mutableStateOf(false) }
     var pendingExportJson by remember { mutableStateOf<String?>(null) }
+    var pendingExportCsv by remember { mutableStateOf<String?>(null) }
 
     // Zero-permission SAF JSON Export launcher
     val createDocumentLauncher = rememberLauncherForActivityResult(
@@ -112,6 +143,24 @@ fun SettingsScreen(
             }.fold(
                 onSuccess = { onShowMessage("Backup exported successfully") },
                 onFailure = { onShowMessage("Failed to save backup file") }
+            )
+        }
+    }
+
+    // Zero-permission SAF CSV Export launcher
+    val createCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val csv = pendingExportCsv
+        pendingExportCsv = null
+        if (uri != null && csv != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(csv.toByteArray(Charsets.UTF_8))
+                }
+            }.fold(
+                onSuccess = { onShowMessage("Expenses CSV exported") },
+                onFailure = { onShowMessage("Failed to save CSV file") }
             )
         }
     }
@@ -297,7 +346,7 @@ fun SettingsScreen(
                 ) {
                     SettingsStatItem(state.habitsWithStats.size.toString(), "HABITS", RoutineeTeal, Modifier.weight(1f))
                     SettingsStatDivider()
-                    SettingsStatItem(state.budgets.size.toString(), "BUDGETS", RoutineeRed, Modifier.weight(1f))
+                    SettingsStatItem(state.goals.size.toString(), "GOALS", RoutineeRed, Modifier.weight(1f))
                     SettingsStatDivider()
                     SettingsStatItem(state.tasks.size.toString(), "TASKS", LavenderInk, Modifier.weight(1f))
                     SettingsStatDivider()
@@ -334,13 +383,26 @@ fun SettingsScreen(
                         iconTint = RoutineeTeal,
                         iconBg = RoutineeTealSoft,
                         title = "Export Backup (JSON)",
-                        subtitle = "Save all offline finance, task & habit data to a file",
+                        subtitle = "Save all offline finance, goal, task & habit data to a file",
                         tag = "settings_export_json",
                         onClick = {
                             onRequestExportJson { json ->
                                 pendingExportJson = json
-                                createDocumentLauncher.launch("routinee_backup.json")
+                                createDocumentLauncher.launch("pockee_backup.json")
                             }
+                        }
+                    )
+                    HorizontalDivider(color = RoutineeDivider, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
+                        icon = Icons.Outlined.FileDownload,
+                        iconTint = RoutineeAmber,
+                        iconBg = RoutineeAmberSoft,
+                        title = "Export Expenses (CSV)",
+                        subtitle = "Download all expenses for Excel or Google Sheets",
+                        tag = "settings_export_csv",
+                        onClick = {
+                            pendingExportCsv = onRequestExportCsv()
+                            createCsvLauncher.launch("pockee_expenses.csv")
                         }
                     )
                     HorizontalDivider(color = RoutineeDivider, modifier = Modifier.padding(horizontal = 16.dp))
@@ -349,7 +411,7 @@ fun SettingsScreen(
                         iconTint = IncomeIndigoPrimary,
                         iconBg = IncomeIndigoSoft,
                         title = "Restore Backup (JSON)",
-                        subtitle = "Import a previously saved Routinee backup file",
+                        subtitle = "Import a previously saved pockee or Routinee backup file",
                         tag = "settings_import_json",
                         onClick = {
                             openDocumentLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
@@ -388,6 +450,16 @@ fun SettingsScreen(
             ) {
                 Column {
                     SettingsActionRow(
+                        icon = Icons.Outlined.AccountBalance,
+                        iconTint = RoutineeTeal,
+                        iconBg = RoutineeTealSoft,
+                        title = "Bank Accounts & Cards",
+                        subtitle = "${state.accounts.size} linked account(s) & cards",
+                        tag = "settings_accounts",
+                        onClick = { onNavigate(RoutineeDestination.ACCOUNTS) }
+                    )
+                    HorizontalDivider(color = RoutineeDivider, modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsActionRow(
                         icon = Icons.Outlined.BarChart,
                         iconTint = LavenderInk,
                         iconBg = IncomeIndigoSoft,
@@ -397,14 +469,17 @@ fun SettingsScreen(
                         onClick = { onNavigate(RoutineeDestination.ANALYTICS) }
                     )
                     HorizontalDivider(color = RoutineeDivider, modifier = Modifier.padding(horizontal = 16.dp))
+                    val activeCurrencyInfo = SUPPORTED_CURRENCIES.firstOrNull { it.symbol == state.currency }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .clickable { showCurrencyPicker = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("settings_currency_row"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
@@ -417,29 +492,23 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(14.dp))
                             Column {
                                 Text("Currency", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = RoutineeInkPrimary)
-                                Text("Default symbol across app", style = MaterialTheme.typography.bodySmall, color = RoutineeInkMuted)
+                                Text(
+                                    activeCurrencyInfo?.let { "${it.symbol} · ${it.code} (${it.name})" } ?: state.currency,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RoutineeInkMuted
+                                )
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("₹", "$", "€", "£").forEach { sym ->
-                                val active = state.currency == sym
-                                Surface(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .clickable { onUpdateCurrency(sym) },
-                                    shape = CircleShape,
-                                    color = if (active) RoutineeTeal else RoutineeFieldBg
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            sym,
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = if (active) Color.White else RoutineeInkPrimary
-                                        )
-                                    }
-                                }
-                            }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = RoutineeTealSoft
+                        ) {
+                            Text(
+                                text = "${state.currency}  ▾",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = RoutineeTeal,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
                         }
                     }
                     HorizontalDivider(color = RoutineeDivider, modifier = Modifier.padding(horizontal = 16.dp))
@@ -460,7 +529,7 @@ fun SettingsScreen(
                         }
                         Spacer(modifier = Modifier.width(14.dp))
                         Column {
-                            Text("Routinee Personal Edition", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = RoutineeInkPrimary)
+                            Text("pockee Personal Edition", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = RoutineeInkPrimary)
                             Text("v2.0.1 · 100% offline local storage · All features unlocked", style = MaterialTheme.typography.bodySmall, color = RoutineeInkMuted)
                         }
                     }
@@ -508,11 +577,78 @@ fun SettingsScreen(
         )
     }
 
+    if (showCurrencyPicker) {
+        var currencySearch by remember { mutableStateOf("") }
+        val filteredCurrencies = remember(currencySearch) {
+            val q = currencySearch.trim().lowercase()
+            if (q.isEmpty()) SUPPORTED_CURRENCIES else SUPPORTED_CURRENCIES.filter {
+                it.code.lowercase().contains(q) || it.name.lowercase().contains(q) || it.symbol.lowercase().contains(q)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showCurrencyPicker = false },
+            title = { Text("Select Currency") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = currencySearch,
+                        onValueChange = { currencySearch = it },
+                        placeholder = { Text("Search INR, USD, EUR...") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Column(
+                        modifier = Modifier
+                            .height(280.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        filteredCurrencies.forEach { opt ->
+                            val selected = state.currency == opt.symbol
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onUpdateCurrency(opt.symbol)
+                                        showCurrencyPicker = false
+                                    },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) RoutineeTealSoft else RoutineeFieldBg
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(opt.symbol, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = RoutineeTeal)
+                                        Column {
+                                            Text(opt.code, style = MaterialTheme.typography.labelLarge, color = RoutineeInkPrimary)
+                                            Text(opt.name, style = MaterialTheme.typography.bodySmall, color = RoutineeInkMuted)
+                                        }
+                                    }
+                                    if (selected) {
+                                        Icon(Icons.Outlined.Check, contentDescription = null, tint = RoutineeTeal, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCurrencyPicker = false }) { Text("Close", color = RoutineeTeal) }
+            }
+        )
+    }
+
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
             title = { Text("Clear all local data?") },
-            text = { Text("This removes all saved expenses, budgets, incomes, savings, lent/borrowed records, tasks, and habits from this device. Consider exporting a JSON backup first.") },
+            text = { Text("This removes all saved expenses, accounts, budgets, incomes, savings, goals, lent/borrowed records, tasks, and habits from this device. Consider exporting a JSON backup first.") },
             confirmButton = {
                 Button(
                     onClick = {
